@@ -23,3 +23,9 @@
   in-memory policy
   repository is suitable only for tests/local demonstrations; a production
   deployment needs durable policy persistence and service identity.
+- Phase 19 frontend source and backend API contracts are implemented, but the
+  local npm installer stalled and left `frontend/node_modules` without the
+  `next`, `tsc`, and `eslint` executable shims. Frontend typecheck, lint, and
+  production-build verification must be rerun after a successful clean npm
+  installation; the backend remains fail-closed if no API/login/audit adapter
+  is composed.

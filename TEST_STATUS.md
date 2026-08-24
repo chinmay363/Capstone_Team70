@@ -7,7 +7,16 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows result: **113 passed, 8 skipped**.
+Windows backend result: **117 passed, 8 skipped**.
+
+- Phase 19 backend API contract tests cover the backend-only query handoff,
+  missing-bearer rejection, backend admin denial despite a frontend route, and
+  omission of policy/key metadata from document summaries: **4 passed**.
+- Frontend package installation was attempted in `frontend/`, but the local npm
+  client stalled and left dependency directories without executable shims.
+  Consequently `npm run typecheck`, `lint`, and `build` could not run because
+  `tsc`, `eslint`, and `next` were unavailable. This is an external local npm
+  installation blocker, not a skipped test presented as a passing check.
 
 - Unit/component coverage: domain/configuration, IAM, PIP/PDP/PEP, KMA,
   classification, dataset adaptation, ingestion, encrypted storage, OpenDP,

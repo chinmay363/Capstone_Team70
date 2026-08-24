@@ -1,9 +1,23 @@
 # API
 
-No HTTP API is implemented. `hp_rag.composition.ProtectedRuntimeFactory` is an
-internal Python composition boundary, not a network service. It requires
-injected secret material, a real MinIO client, and an assigned-policy
-repository in protected mode.
+`hp_rag.api.FrontendHttpApplication` is the allow-listed backend boundary for
+the Phase 19 Next.js client. It is constructed from an injected
+`FrontendApiService`; deployment must inject real protected runtime services,
+the authoritative user repository, an external login verifier, and an
+`AuditAccessService`-backed audit reader where audit views are enabled.
+
+The routes are `/auth/login`, `/auth/me`, `/query`, `/admin/documents`,
+`/admin/deletions/{request_id}`, `/admin/monitoring`, `/admin/audit`,
+`/admin/users`, `/admin/policies`, and `/admin/key-lifecycle`. Every route
+except login requires a bearer credential. Administrative routes authenticate
+through IAM and then use a PEP-backed administrative operation resource; the
+browser role view is only UX and conveys no authority.
+
+Responses expose only authorized answer/citation provenance, public identity
+attributes, sanitized document lifecycle summaries, aggregate monitoring, and
+privacy-minimized audit fields. They never serialize document plaintext,
+policy rules, DEKs, root/ABE secrets, key identifiers/material, capabilities,
+raw embeddings/vectors, raw audit metadata, or provider logs.
 
 The protected Python retrieval handoff is
 `runtime.context_reconstruction.retrieve_and_reconstruct(request, credential,

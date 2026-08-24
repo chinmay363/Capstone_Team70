@@ -100,3 +100,23 @@ with an IAM-authenticated requester and a nonempty business reason; retry the
 same request identifier after a partial failure. The current implementation
 removes protected runtime representations and destroys per-chunk keys; it does
 not delete original dataset source files or claim model-weight unlearning.
+
+## Phase 19 frontend and API
+
+The light-only Next.js frontend is in `frontend/`:
+
+```powershell
+cd frontend
+npm install
+npm run typecheck
+npm run lint
+npm run build
+$env:HP_RAG_BACKEND_URL='http://127.0.0.1:8000'
+npm run dev
+```
+
+`HP_RAG_BACKEND_URL` is a server-side proxy target, not a secret. Explicitly
+compose `FrontendHttpApplication` from real protected services, an external
+`LoginProvider`, and an `AuditAccessService` adapter before exposing it. Do not
+issue tokens from user IDs, expose the Python API without TLS/CORS review, or
+enable the audit view without its separate IAM/PEP authorization adapter.

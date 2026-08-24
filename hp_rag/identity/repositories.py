@@ -16,6 +16,14 @@ class UserRepository(ABC):
     def get(self, user_id: str) -> User:
         """Return the current authoritative user record."""
 
+    @abstractmethod
+    def list(self) -> tuple[User, ...]:
+        """Return authoritative identities for a separately authorized admin service."""
+
+    @abstractmethod
+    def put(self, user: User) -> None:
+        """Create or update a provisioned identity after backend authorization."""
+
 
 class InMemoryUserRepository(UserRepository):
     """Thread-safe repository for local development and deterministic tests.
@@ -33,6 +41,10 @@ class InMemoryUserRepository(UserRepository):
     def put(self, user: User) -> None:
         with self._lock:
             self._users[user.user_id] = user
+
+    def list(self) -> tuple[User, ...]:
+        with self._lock:
+            return tuple(self._users[key] for key in sorted(self._users))
 
     def get(self, user_id: str) -> User:
         with self._lock:

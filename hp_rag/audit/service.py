@@ -100,3 +100,7 @@ class ObservabilityService:
         )
         self._monitoring.record(event_type, service, outcome)
         return event
+
+    def monitoring_snapshot(self):
+        """Expose aggregate-only monitoring to an authorized application service."""
+        return self._monitoring.snapshot()

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-08-24 — Phase 19 Next.js frontend
+
+- Added the light-only, responsive Next.js/TypeScript frontend with separate
+  user query and administrator lifecycle/audit/security-summary views, loading,
+  empty, denied, confirmation, and error states.
+- Added a thin, dependency-injected Python API application layer. IAM and a
+  PEP-backed administrative operation gate remain backend-authoritative; API
+  responses intentionally omit protected plaintext, policies/rules, keys,
+  embeddings, secrets, capabilities, and raw audit metadata.
+- Added backend API authorization/minimization tests. The baseline was not
+  changed; no baseline metrics were affected.
+
 ## 2026-08-24 — Phase 18 continual learning
 
 - Added the fail-closed `ContinualLearningService` for protected corpus/index

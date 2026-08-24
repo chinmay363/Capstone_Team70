@@ -34,6 +34,16 @@ version activated. A failure leaves the gate closed and the request ID safely
 retryable. Completed deletion holds are released only after this full protected
 reingestion succeeds.
 
+## Frontend/API boundary
+
+The light-only Next.js/TypeScript application has separate login, user query,
+and administrator lifecycle/audit/security-summary views. Browser calls go to
+the same-origin Next.js proxy, then to `FrontendHttpApplication`; route
+controllers only validate request shape and delegate to `FrontendApiService`.
+The application service invokes IAM, PEP, generation, continual learning,
+deletion, monitoring, and injected audit access services. It does not duplicate
+policy decisions, retrieval, cryptography, DP/PPRG, or KMA operations.
+
 The `AuthorizationGrant` is issued only after PEP enforcement and is HMAC
 verified, resource-bound, policy-bound, and short-lived. KMA rejects raw
 `PolicyDecision` values. OpenABE attributes are derived from the signed grant,

@@ -503,6 +503,10 @@ class EncryptedChunkStorageService:
         """Identify a document's encrypted chunks using non-content metadata only."""
         return tuple(metadata for metadata in self._repository.iter_metadata() if metadata.document_id == document_id)
 
+    def list_metadata(self) -> tuple[ProtectedChunkMetadata, ...]:
+        """Return non-content metadata for a separately authorized admin service."""
+        return self._repository.iter_metadata()
+
     def delete_encrypted_chunk(self, chunk_id: str) -> bool:
         """Remove a ciphertext record after its key has been revoked."""
         return self._repository.delete(chunk_id)

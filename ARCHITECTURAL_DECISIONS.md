@@ -1,5 +1,15 @@
 # Architectural Decisions
 
+## Phase 19 — backend-authoritative frontend API
+
+The Next.js frontend is a same-origin proxy client, not a security boundary.
+`FrontendApiService` and `FrontendHttpApplication` form a small,
+dependency-injected Python application/API layer. Login depends on an injected
+credential verifier; no user-ID-to-token shortcut exists. Admin routes use IAM
+and a PEP-backed administrative resource before delegating to existing lifecycle
+services. Audit reads are unavailable unless an injected AuditAccessService
+adapter authorizes them.
+
 ## AD-001 — Chunk-first protection
 
 Documents are normalized and chunked before PII detection, sensitivity,

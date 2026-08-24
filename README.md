@@ -6,13 +6,11 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 
 ## Current state
 
-Phases 0–6 are implemented as modular backend components. Remediation has
-integrated Phases 7–15 into a protected composition path. Real OpenABE/WSL,
-Windows-host Ollama embeddings and generation, and live Windows MinIO
-verification now pass. Chunk-level authorization and minimal context
-reconstruction feed local Ollama generation only after authorization; responses
-then pass bounded PPRG checks, structured-PII/secret controls, and a separately
-accounted OpenDP output-release gate. Do not begin Phase 16.
+Phases 0–19 are implemented. The protected path includes versioned continual
+learning, deletion/unlearning, and a light-only Next.js/TypeScript frontend
+that communicates only with backend-authoritative APIs. Real OpenABE/WSL,
+Windows-host Ollama, and live Windows MinIO verification remain documented in
+the implementation status.
 
 Protected runtime composition enforces IAM → PIP → PDP → PEP → signed
 authorization capability → KMA → encrypted resource operation. It requires

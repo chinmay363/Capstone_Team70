@@ -41,6 +41,7 @@ class ProtectedRuntime:
     """Composed services for protected indexing and retrieval operations."""
 
     iam: IAMService
+    policies: PolicyRepository
     pep: PolicyEnforcementPoint
     storage: EncryptedChunkStorageService
     embeddings: EmbeddingService
@@ -194,7 +195,7 @@ class ProtectedRuntimeFactory:
             versions, continual_operations, deletion_operations, observability,
             secrets.audit_pseudonymization_key,
         )
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability)
+        return ProtectedRuntime(iam, policies, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

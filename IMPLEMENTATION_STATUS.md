@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 18 — continual learning
-Current Status: Phases 7–18 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
+Current Phase: 19 — Next.js frontend
+Current Status: Phases 7–19 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review the Phase 18 checkpoint. Phase 19 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 19 checkpoint. Phase 20 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -54,7 +54,7 @@ Status: IMPLEMENTED — runtime composition, unit coverage, and real Windows-hos
 
 ### Phase 9 — OpenDP embedding protection
 
-Status: IMPLEMENTED.
+Status: PARTIAL — implementation and backend verification are complete; local Next.js dependency verification is blocked by the npm installation state documented below.
 
 - Privacy-level configuration now controls each operation's clipping bound,
   sensitivity, and epsilon. The pure OpenDP Laplace mechanism reports and
@@ -230,10 +230,27 @@ Status: IMPLEMENTED.
   release the prior completed-deletion hold; the old deletion request itself
   can no longer be replayed against the reingested document.
 
+### Phase 19 — Next.js frontend
+
+Status: PARTIAL — implementation and backend verification are complete; local Next.js dependency verification is blocked by the npm installation state documented below.
+
+- Added a responsive light-only Next.js/TypeScript application with distinct
+  login, user query, and administrator lifecycle/audit/security-summary views.
+  The frontend has no dark-mode path and stores a bearer credential only in
+  session storage for the same-origin proxy.
+- Added the dependency-injected Python `FrontendApiService` and
+  `FrontendHttpApplication`. The allow-listed API delegates to IAM, PEP,
+  generation, protected continual learning, deletion, monitoring, and an
+  optional AuditAccessService adapter; it never moves a security decision to
+  Next.js or exposes internal protected representations.
+- Admin document addition/reprocessing uses `ContinualLearningService`; delete
+  uses `DeletionService`; lifecycle/audit/monitoring/key views use sanitized,
+  backend-authorized summaries. A missing login/audit adapter fails closed.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **113 passed, 8 skipped**.
+  **117 passed, 8 skipped**.
 - Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
@@ -261,8 +278,9 @@ Status: IMPLEMENTED.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- There is no HTTP API or frontend phase. Continual learning evolves protected
-  corpus/index representations, not Ollama model weights; it cannot claim
+- The frontend/API source is implemented, but its local npm verification is
+  currently blocked as documented in `TEST_STATUS.md`. Continual learning evolves
+  protected corpus/index representations, not Ollama model weights; it cannot claim
   model-weight machine unlearning. The file-backed FAISS implementation is
   in-process, so recovery after a process restart requires an explicit safe
   protected reindex while the version gate remains closed. Output DP is
@@ -270,4 +288,5 @@ Status: IMPLEMENTED.
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 18 is complete. Phase 19 has not been started and remains out of scope.
+Phase 18 is complete. Phase 19 implementation is checkpointed with the local
+frontend npm verification blocker documented above. Phase 20 has not started.

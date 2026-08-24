@@ -42,6 +42,19 @@ class EmbeddingService:
             enriched_chunks.append(replace(chunk, embedding_id=embedding.metadata.vector_id))
         return EmbeddingBatch(tuple(enriched_chunks), embeddings)
 
+    def embed_query(self, dataset: str, request_id: str, query: str) -> tuple[float, ...]:
+        """Embed one transient query without creating a stored chunk record."""
+        if not dataset.strip() or not request_id.strip() or not query.strip():
+            raise ConfigurationError("A dataset, request ID, and query are required for query embedding.")
+        transient = DocumentChunk(dataset, "transient-query", f"query:{request_id}", 0, query)
+        result = tuple(self._provider.embed((transient,)))
+        if len(result) != 1 or result[0].metadata.chunk_id != transient.chunk_id:
+            raise ConfigurationError("Embedding provider returned an invalid query embedding.")
+        embedding = result[0]
+        if embedding.metadata.dataset != dataset or embedding.metadata.dimension != len(embedding.values):
+            raise ConfigurationError("Embedding provider returned an invalid query vector.")
+        return embedding.values
+
     @staticmethod
     def _validate_chunks(chunks: Sequence[DocumentChunk]) -> None:
         seen_chunk_ids: set[str] = set()

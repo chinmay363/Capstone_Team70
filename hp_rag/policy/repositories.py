@@ -20,6 +20,10 @@ class PolicyRepository(ABC):
         """Persist a newly assigned policy before protected ingestion."""
 
     @abstractmethod
+    def list(self) -> tuple[Policy, ...]:
+        """Return assigned policies for a separately authorized admin service."""
+
+    @abstractmethod
     def delete(self, policy_id: str) -> bool:
         """Remove an unreferenced assigned policy and report whether it existed."""
 
@@ -36,6 +40,9 @@ class InMemoryPolicyRepository(PolicyRepository):
         if policy.policy_id in self._policies:
             raise PolicyEvaluationError("An assigned policy already exists.")
         self._policies[policy.policy_id] = policy
+
+    def list(self) -> tuple[Policy, ...]:
+        return tuple(self._policies[key] for key in sorted(self._policies))
 
     def get(self, policy_id: str) -> Policy | None:
         return self._policies.get(policy_id)

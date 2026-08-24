@@ -50,6 +50,12 @@ unencrypted local storage.
   candidate for a document while it is updating; predecessor keys are revoked
   and destroyed before the replacement becomes context-eligible. Lifecycle
   journals and audit events exclude plaintext, vectors, DEKs, and secrets.
+- The Next.js client is a presentation layer only. It retains a bearer token
+  only in browser session storage and proxies only allow-listed backend routes.
+  IAM plus the backend PEP-backed administrative operation gate remain
+  authoritative for every user/admin route. API serializers omit plaintext,
+  policy rules, key IDs/material, credentials, capabilities, embeddings,
+  raw audit metadata, and provider/debug logs.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, cross-process security boundary, or immutable audit

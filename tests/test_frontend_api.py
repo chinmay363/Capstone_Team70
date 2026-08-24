@@ -1,0 +1,96 @@
+"""Phase 19 backend API contract and authorization-boundary tests."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from hp_rag.api import ApiRequest, FrontendApiService, FrontendHttpApplication
+from hp_rag.domain.models import ClearanceLevel, ContextCitation, GenerationResult, Role, User
+from hp_rag.exceptions import AuthorizationDeniedError
+
+
+class FakeIAM:
+    def __init__(self, user): self.user = user
+    def authenticate(self, credential):
+        if credential != "valid-token": raise AuthorizationDeniedError("invalid")
+        return self.user
+
+
+class FakeEmbeddings:
+    def __init__(self): self.calls = []
+    def embed_query(self, dataset, request_id, query): self.calls.append((dataset, request_id, query)); return (1.0, 0.0)
+
+
+class FakeGeneration:
+    def generate(self, request, credential, vector):
+        return GenerationResult(request.request_id, "Authorized answer", "model", citations=(ContextCitation("enron", "doc-1", "doc-1:v1:chunk:0", 0, 1),))
+
+
+class FakePEP:
+    def authorize(self, user, resource, attributes, policy): return object()
+
+
+class FakeObservability:
+    def __init__(self): self.events = []
+    def record(self, event_type, **kwargs): self.events.append((event_type, kwargs))
+    def monitoring_snapshot(self): return SimpleNamespace(event_counts={"api:ok": 1}, failure_counts={})
+
+
+class FakeUsers:
+    def __init__(self, users): self.users = {user.user_id: user for user in users}
+    def get(self, user_id): return self.users[user_id]
+    def list(self): return tuple(self.users.values())
+    def put(self, user): self.users[user.user_id] = user
+
+
+def user(role="researcher"):
+    return User("frontend-user", Role(role), "research", ClearanceLevel.L3, frozenset({"enron"}), "research", "active")
+
+
+def service(identity=None):
+    principal = identity or user()
+    runtime = SimpleNamespace(
+        iam=FakeIAM(principal), embeddings=FakeEmbeddings(), generation=FakeGeneration(), pep=FakePEP(),
+        observability=FakeObservability(), storage=SimpleNamespace(list_metadata=lambda: ()), policies=SimpleNamespace(list=lambda: ()),
+    )
+    return FrontendApiService(runtime, FakeUsers((principal,))), runtime
+
+
+def test_query_is_backend_driven_and_returns_only_authorized_response_and_citations() -> None:
+    value, runtime = service()
+
+    result = value.query("valid-token", {"question": "private query", "dataset": "enron", "purpose": "research", "top_k": 3})
+
+    assert result["response"] == "Authorized answer"
+    assert result["citations"] == [{"dataset": "enron", "document_id": "doc-1", "chunk_id": "doc-1:v1:chunk:0", "chunk_index": 0, "version": 1}]
+    assert runtime.embeddings.calls and runtime.embeddings.calls[0][2] == "private query"
+    assert not hasattr(runtime.embeddings, "repository")
+
+
+def test_http_controller_rejects_missing_bearer_before_any_service_action() -> None:
+    value, runtime = service()
+    response = FrontendHttpApplication(value).handle(ApiRequest("POST", "/query", {}, {"question": "DO_NOT_LEAK", "dataset": "enron", "purpose": "research"}))
+
+    assert response.status == 401
+    assert "DO_NOT_LEAK" not in repr(response.body)
+    assert not runtime.embeddings.calls
+
+
+def test_non_admin_document_list_is_denied_by_backend_not_frontend_role_hint() -> None:
+    value, runtime = service(user("researcher"))
+    response = FrontendHttpApplication(value).handle(ApiRequest("GET", "/admin/documents", {"authorization": "Bearer valid-token"}, query={"dataset": "enron"}))
+
+    assert response.status == 403
+    assert runtime.observability.events[-1][0] == "ADMIN_OPERATION"
+
+
+def test_admin_document_status_serializer_never_exposes_policy_or_key_metadata() -> None:
+    value, runtime = service(user("admin"))
+    metadata = SimpleNamespace(dataset="enron", document_id="doc-1", version=2, lifecycle_status=SimpleNamespace(value="active"), access_policy_id="internal-policy", encryption_key_id="secret-key")
+    runtime.storage = SimpleNamespace(list_metadata=lambda: (metadata,))
+
+    documents = value.list_documents("valid-token", "enron")
+
+    assert documents == [{"document_id": "doc-1", "dataset": "enron", "version": 2, "lifecycle": "active", "chunk_count": 1}]
+    assert "internal-policy" not in repr(documents)
+    assert "secret-key" not in repr(documents)
