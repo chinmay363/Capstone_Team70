@@ -1,0 +1,45 @@
+"""Tests for the DP-protected HP-RAG FAISS boundary."""
+
+from dataclasses import fields
+
+import pytest
+
+from hp_rag.domain.models import DocumentChunk, Embedding, LifecycleStatus, VectorMetadata
+from hp_rag.exceptions import ConfigurationError
+from hp_rag.vector_index import FaissProtectedVectorIndex, IndexedVectorMetadata
+
+
+def chunk(identifier: str = "chunk:1", version: int = 1, lifecycle: LifecycleStatus = LifecycleStatus.ACTIVE) -> DocumentChunk:
+    return DocumentChunk("enron", "doc:1", identifier, 0, "not retained", lifecycle_status=lifecycle, version=version)
+
+
+def embedding(identifier: str = "chunk:1", values: tuple[float, ...] = (1.0, 0.0), protected: bool = True) -> Embedding:
+    return Embedding(VectorMetadata("vector:" + identifier, identifier, "model", 2, dataset="enron", privacy_operation_id="dp:1" if protected else None), values)
+
+
+def test_dp_vector_insert_retrieval_metadata_and_update() -> None:
+    index = FaissProtectedVectorIndex(2)
+    index.insert(chunk(), embedding())
+    index.insert(chunk("chunk:2"), embedding("chunk:2", (0.0, 1.0)))
+    result = index.search((1.0, 0.0), 2)
+    assert [item.chunk_id for item in result] == ["chunk:1", "chunk:2"]
+    assert index.metadata_for("chunk:1").document_id == "doc:1"  # type: ignore[union-attr]
+    index.insert(chunk(version=2), embedding(values=(-1.0, 0.0)))
+    assert index.search((1.0, 0.0), 2)[0].chunk_id == "chunk:2"
+    assert index.metadata_for("chunk:1").version == 2  # type: ignore[union-attr]
+
+
+def test_delete_lifecycle_empty_and_invalid_vectors_fail_safely() -> None:
+    index = FaissProtectedVectorIndex(2)
+    assert index.search((1.0, 0.0), 1) == ()
+    with pytest.raises(ConfigurationError): index.insert(chunk(lifecycle=LifecycleStatus.DELETED), embedding())
+    with pytest.raises(ConfigurationError): index.insert(chunk(), embedding(protected=False))
+    with pytest.raises(ConfigurationError): index.search((1.0,), 1)
+    index.insert(chunk(), embedding())
+    assert index.delete("chunk:1")
+    assert index.search((1.0, 0.0), 1) == ()
+
+
+def test_index_metadata_has_no_content_or_key_material_fields() -> None:
+    names = {field.name for field in fields(IndexedVectorMetadata)}
+    assert not {"content", "dek", "master_key", "abe_secret"}.intersection(names)

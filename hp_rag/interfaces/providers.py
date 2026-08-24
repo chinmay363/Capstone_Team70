@@ -124,6 +124,12 @@ class HomomorphicEncryptionProvider(ABC):
         """Perform secure candidate refinement after ANN selection."""
 
 
+class VectorIndexProvider(ABC):
+    @abstractmethod
+    def search(self, query_vector: Sequence[float], top_k: int) -> Sequence[CandidateChunk]:
+        """Return non-content ANN candidates for later authorization and refinement."""
+
+
 class AuditRepository(ABC):
     @abstractmethod
     def append(self, event: AuditEvent) -> AuditEvent:

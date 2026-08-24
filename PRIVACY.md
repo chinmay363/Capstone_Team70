@@ -40,6 +40,10 @@ are research configuration, not legal defaults. The current Laplace mechanism
 uses delta 0; a configured delta is accounting metadata, not a claim of an
 approximate-DP mechanism.
 
+The Phase 10 HP-RAG FAISS index accepts only embeddings bearing a Phase 9
+privacy-operation reference. It retains no plaintext chunk content or key
+material and returns candidate chunk references only.
+
 Separate configurable privacy budgets will be used for embeddings, queries,
 and output. Epsilon values in `.env.example` are development defaults for
 configuration validation only; they are not GDPR requirements and no DP

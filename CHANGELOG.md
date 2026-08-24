@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-08-24 — Phase 10 protected FAISS index
+
+- Added a separate FAISS index for Phase 9 DP-protected embeddings only.
+- Added non-content metadata, update/delete rebuild behavior, candidate-only
+  retrieval, and tests for the protected boundary.
+
 ## 2026-08-24 — Phase 9 OpenDP embedding protection
 
 - Added OpenDP vector-Laplace protection after explicit L1 clipping.

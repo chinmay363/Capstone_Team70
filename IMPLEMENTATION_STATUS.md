@@ -1,10 +1,10 @@
 # Implementation Status
 
-Current Phase: 10
-Current Status: In progress — Phase 9 complete; FAISS indexing next
+Current Phase: 11
+Current Status: In progress — Phase 10 complete; query protection next
 Last Updated: 2026-08-24
-Last Verified: Phase 9 OpenDP embedding protection, 2026-08-24
-Next Task: Add FAISS indexing that accepts only DP-protected vectors.
+Last Verified: Phase 10 protected FAISS indexing, 2026-08-24
+Next Task: Define and implement query-protection boundaries.
 
 ## Current system status
 
@@ -200,6 +200,19 @@ research evaluation.
   L1-clipped vectors; delta is recorded for accounting but this pure-Laplace
   mechanism reports delta 0. Formal guarantees depend on the stated bounded
   adjacency/sensitivity assumptions and do not extend to later query/output DP.
+
+## Phase 10 — FAISS vector indexing
+
+- Status: Complete.
+- Completed work: `FaissProtectedVectorIndex` is a separate HP-RAG FlatIP
+  index that accepts only Phase 9 embeddings with a privacy-operation ID. It
+  stores DP values and non-content dataset/document/chunk/version metadata;
+  it contains no plaintext, DEK, master-key, or ABE fields. Inserts replace
+  obsolete chunk versions, deletion rebuilds the active index, and searches
+  return `CandidateChunk` references for later HE/authorization stages.
+- Tests: `tests/test_vector_index.py` has 3 checks for DP insertion/top-k,
+  dimension and lifecycle rejection, update/delete filtering, empty index,
+  and sensitive-material separation. Project suite: 56 passed.
 
 ## Current blockers
 

@@ -27,7 +27,9 @@ provider behind the embedding contract. It uses plaintext only transiently in
 the trusted offline indexing path, records model/dimension/dataset/timestamp/
 configuration with each vector, and does not persist raw vectors before Phase
 9 applies DP protection. OpenDP vector-Laplace protection now applies at this
-boundary with L1 clipping and separate embedding-budget accounting. FAISS,
+boundary with L1 clipping and separate embedding-budget accounting. A separate
+HP-RAG FAISS boundary accepts only DP-protected embeddings and returns only
+candidate references. The baseline FAISS implementation remains unchanged.
 CKKS/HE, generation, monitoring, audit,
 deletion, continual learning, HTTP API, and frontend implementation remain
 pending.
