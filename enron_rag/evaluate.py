@@ -191,7 +191,7 @@ if __name__ == "__main__":
     parser.add_argument("--use_llm_judge", action="store_true",
                          help="Use LLM-as-judge instead of the default fast/deterministic "
                               "token-F1 scoring. Slower and empirically unstable across "
-                              "judge models (see chat history) -- only use this for a "
+                              "judge models (see CHANGES.md) -- only use this for a "
                               "specific one-off comparison, not routine iteration.")
     parser.add_argument("--use_reranker", action="store_true",
                          help="Overrides config.USE_RERANKER=True for this run. Widens the "

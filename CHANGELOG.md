@@ -1,0 +1,54 @@
+# Changelog
+
+## 2026-08-24 — Phase 6 ingestion and chunking
+
+- Added trusted document preparation, deterministic chunking, and
+  classification-driven independent chunk policy assignment.
+- Added two ingestion tests; project suite reached 35 passing tests.
+
+## 2026-08-24 — Phase 5 Enron dataset adapter
+
+- Added a dataset adapter registry and local JSON/JSONL Enron adapter.
+- Added three dataset tests; project suite reached 33 passing tests.
+
+## 2026-08-24 — Phase 4 data classification and PII detection
+
+- Added deterministic per-chunk PII detection, evidence aggregation, and
+  separate configurable sensitivity/privacy classification.
+- Added five classification/privacy tests; project suite reached 30 passing
+  tests.
+
+## 2026-08-23 — Phase 3 KMA and key hierarchy
+
+- Added KMA-specific master-key and protected-DEK persistence boundaries.
+- Added authenticated AES-GCM wrapping, PDP-gated release, rotation,
+  revocation, and destruction for per-chunk DEKs.
+- Added six KMA tests; project suite reached 25 passing tests.
+
+## 2026-08-23 — Phase 2 PIP/PDP/PEP
+
+- Added an explicit policy information point, rule-based policy decision
+  point, and fail-closed enforcement point.
+- Added policy tests for access attributes and unavailable PDP behavior;
+  project suite reached 19 passing tests.
+
+## 2026-08-23 — Phase 1 IAM
+
+- Added a fail-closed signed bearer-token IAM implementation with explicit
+  user repository and IAM service boundaries.
+- Added IAM issuer, TTL, and signing-key-reference configuration. Actual key
+  material remains external to ordinary configuration.
+- Added five IAM security tests; project suite reached 10 passing tests.
+
+## 2026-08-23 — Phase 0 foundation
+
+- Added the modular `hp_rag` package, domain model, provider contracts,
+  environment-backed configuration, startup check, and foundation tests.
+- Preserved the existing Enron baseline without altering its retrieval or
+  generation behavior.
+- Added project-level architecture, security, privacy, dataset, development,
+  API, experiment, limitation, decision, and status documentation.
+- No active encryption, IAM, policy enforcement, differential privacy, HE,
+  audit persistence, or deletion behavior was introduced.
+- Verified with 5 passing foundation tests, bytecode compilation, and the
+  local startup check.

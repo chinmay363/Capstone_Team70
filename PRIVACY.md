@@ -1,0 +1,37 @@
+# Privacy
+
+## Current status
+
+The current package performs deterministic, local PII detection and separate
+sensitivity/privacy classification per `DocumentChunk`. It does not yet
+perform differential privacy, query protection, output protection, PPRG,
+encrypted storage, or deletion.
+
+## Privacy design
+
+The target pipeline detects PII per chunk after chunking, then derives
+sensitivity and privacy levels from findings, content, metadata, dataset, and
+organizational configuration. The implemented detectors cover structured
+email, phone, IP address, identifier, and Luhn-valid financial patterns plus
+a conservative person-name heuristic. Detection outcomes use
+`NONE_DETECTED`, `POSSIBLE`, and `DETECTED`; absence of a finding is not
+treated as proof that no personal data exists. Findings retain category,
+confidence, detector, and span only, not matched plaintext values.
+
+`DocumentIngestionService` enforces the ordering normalize → chunk → detect
+PII → classify sensitivity/privacy → assign policy. Its output is transient
+until the encrypted storage phase; no new plaintext chunk repository is used.
+
+Separate configurable privacy budgets will be used for embeddings, queries,
+and output. Epsilon values in `.env.example` are development defaults for
+configuration validation only; they are not GDPR requirements and no DP
+mechanism consumes them yet.
+
+## Data minimization and limits
+
+The domain model records source identity needed for access and deletion.
+Future audit events must avoid plaintext document content and raw PII. The
+legacy baseline contains plaintext processing and is not a privacy-preserving
+mode. PII detection, DP, and LLM output safeguards all have known false
+positive, false negative, and utility limitations that will be measured rather
+than assumed away.

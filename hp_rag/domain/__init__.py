@@ -1,0 +1,41 @@
+"""Domain entities shared across independently deployable HP-RAG modules."""
+
+from hp_rag.domain.models import (
+    AuditEvent,
+    CandidateChunk,
+    DataClassificationResult,
+    DeletionRequest,
+    DeletionResult,
+    DeletionVerificationResult,
+    Document,
+    DocumentChunk,
+    Embedding,
+    EncryptionKey,
+    GenerationRequest,
+    GenerationResult,
+    KeyMetadata,
+    KeyVersion,
+    PIIFinding,
+    Policy,
+    PolicyContext,
+    PolicyDecision,
+    PolicyRule,
+    PrivacyBudget,
+    PrivacyOperation,
+    RetrievalRequest,
+    RetrievalResult,
+    Role,
+    SensitivityClassification,
+    User,
+    UserAttribute,
+    VectorMetadata,
+)
+
+__all__ = [
+    "AuditEvent", "CandidateChunk", "DataClassificationResult", "DeletionRequest",
+    "DeletionResult", "DeletionVerificationResult", "Document", "DocumentChunk",
+    "Embedding", "EncryptionKey", "GenerationRequest", "GenerationResult", "KeyMetadata",
+    "KeyVersion", "PIIFinding", "Policy", "PolicyContext", "PolicyDecision", "PolicyRule",
+    "PrivacyBudget", "PrivacyOperation", "RetrievalRequest", "RetrievalResult", "Role",
+    "SensitivityClassification", "User", "UserAttribute", "VectorMetadata",
+]

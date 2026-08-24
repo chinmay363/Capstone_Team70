@@ -1,0 +1,133 @@
+"""Abstract contracts for replaceable external and security providers."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+from collections.abc import Iterable, Sequence
+
+from hp_rag.domain.models import (
+    AuditEvent,
+    DeletionResult,
+    Document,
+    DocumentChunk,
+    Embedding,
+    EncryptionKey,
+    GenerationRequest,
+    GenerationResult,
+    PolicyContext,
+    PolicyDecision,
+    PrivacyBudget,
+    PrivacyOperation,
+    RetrievalRequest,
+    RetrievalResult,
+    User,
+)
+
+
+class AuthenticationProvider(ABC):
+    @abstractmethod
+    def authenticate(self, credential: str) -> User:
+        """Return the active user represented by a verified credential."""
+
+
+class PolicyEngine(ABC):
+    @abstractmethod
+    def evaluate(self, context: PolicyContext) -> PolicyDecision:
+        """Return an explicit access decision or raise a policy failure."""
+
+
+class KeyManagementProvider(ABC):
+    @abstractmethod
+    def create_chunk_key(self, chunk: DocumentChunk, policy_id: str) -> EncryptionKey:
+        """Create protected key material for one independently encrypted chunk."""
+
+    @abstractmethod
+    def release_key(self, key_id: str, decision: PolicyDecision) -> bytes:
+        """Release transient key material only for an already-approved policy decision."""
+
+    @abstractmethod
+    def revoke_key(self, key_id: str, reason: str) -> None:
+        """Make a key unavailable for future decryption."""
+
+    @abstractmethod
+    def rotate_key(self, key_id: str, decision: PolicyDecision) -> EncryptionKey:
+        """Create a new protected version of a key after authorization."""
+
+    @abstractmethod
+    def destroy_key(self, key_id: str, reason: str) -> None:
+        """Destroy protected key material while retaining non-secret lifecycle metadata."""
+
+
+class EncryptionProvider(ABC):
+    @abstractmethod
+    def encrypt_chunk(self, chunk: DocumentChunk, key: EncryptionKey, decision: PolicyDecision) -> bytes:
+        """Encrypt one document chunk using independently managed key material."""
+
+    @abstractmethod
+    def decrypt_chunk(self, ciphertext: bytes, key: EncryptionKey, decision: PolicyDecision) -> str:
+        """Authenticated decryption for already-authorized context reconstruction."""
+
+
+class EmbeddingProvider(ABC):
+    @abstractmethod
+    def embed(self, chunks: Sequence[DocumentChunk]) -> Sequence[Embedding]:
+        """Create embeddings from transient plaintext in the trusted indexing path."""
+
+
+class LLMProvider(ABC):
+    @abstractmethod
+    def generate(self, request: GenerationRequest) -> GenerationResult:
+        """Generate only from authorization-filtered context."""
+
+
+class DifferentialPrivacyProvider(ABC):
+    @abstractmethod
+    def protect_embedding(self, embedding: Embedding, budget: PrivacyBudget) -> tuple[Embedding, PrivacyOperation]:
+        """Apply configured differential privacy and account for the operation."""
+
+    @abstractmethod
+    def protect_query(self, request: RetrievalRequest, budget: PrivacyBudget) -> tuple[RetrievalRequest, PrivacyOperation]:
+        """Protect a retrieval query without silently bypassing an exhausted budget."""
+
+    @abstractmethod
+    def protect_output(self, result: GenerationResult, budget: PrivacyBudget) -> tuple[GenerationResult, PrivacyOperation]:
+        """Apply output privacy protection before returning an LLM response."""
+
+
+class HomomorphicEncryptionProvider(ABC):
+    @abstractmethod
+    def refine_candidates(self, request: RetrievalRequest, candidate_ids: Sequence[str]) -> RetrievalResult:
+        """Perform secure candidate refinement after ANN selection."""
+
+
+class AuditRepository(ABC):
+    @abstractmethod
+    def append(self, event: AuditEvent) -> AuditEvent:
+        """Persist a minimized audit event and return its canonical record."""
+
+    @abstractmethod
+    def iter_events(self) -> Iterable[AuditEvent]:
+        """Yield audit events without exposing protected document content."""
+
+    @abstractmethod
+    def verify_integrity(self) -> bool:
+        """Verify the repository's tamper-evident chain."""
+
+
+class DatasetAdapter(ABC):
+    @property
+    @abstractmethod
+    def dataset_name(self) -> str:
+        """Return the dataset identifier used in domain metadata and policy."""
+
+    @abstractmethod
+    def iter_documents(self) -> Iterable[Document]:
+        """Read source records and convert them into the common Document model."""
+
+    @abstractmethod
+    def normalize(self, document: Document) -> Document:
+        """Apply dataset-specific normalization before generic chunking."""
+
+    @abstractmethod
+    def deletion_result_for(self, document_id: str) -> DeletionResult | None:
+        """Provide dataset-specific source deletion evidence when available."""

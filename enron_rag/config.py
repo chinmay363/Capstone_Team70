@@ -87,8 +87,8 @@ JUDGE_MODEL = "gemma2:9b"
 #             named entities in unrelated emails -- which measurably
 #             confuses the small generator LLM even when the right doc
 #             was found. Recall isn't the real target metric; don't
-#             optimize it in isolation. See chat history for the
-#             conditional-accuracy breakdown that caught this.)
+#             optimize it in isolation. See CHANGES.md for the documented
+#             conditional-accuracy analysis.)
 # "hybrid" -> RRF fusion (BEST validated end-to-end: recall 0.84, F1
 #             accuracy 0.67, LLM-judge crosscheck 0.72 -- USE THIS)
 RETRIEVER_BACKEND = "hybrid"
