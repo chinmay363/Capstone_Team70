@@ -31,6 +31,15 @@ timestamp, and non-secret configuration with each returned vector. It does
 not persist raw vectors, and it must not embed encrypted ciphertext. Phase 9
 will apply DP before any permanent vector storage.
 
+Phase 9 implements OpenDP vector-Laplace protection after explicit L1
+clipping. Each protected embedding has a structured operation reference and
+records the mechanism, clipping bound, and sensitivity. Embedding budgets are
+named separately from future query and output budgets; unavailable or
+exhausted budgets deny the operation. Epsilon, delta, clipping, and sensitivity
+are research configuration, not legal defaults. The current Laplace mechanism
+uses delta 0; a configured delta is accounting metadata, not a claim of an
+approximate-DP mechanism.
+
 Separate configurable privacy budgets will be used for embeddings, queries,
 and output. Epsilon values in `.env.example` are development defaults for
 configuration validation only; they are not GDPR requirements and no DP

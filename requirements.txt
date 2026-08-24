@@ -1,4 +1,5 @@
 # Core research backend dependencies. Install with: pip install -r requirements.txt
 -r enron_rag/requirements.txt
 cryptography>=44,<46
+opendp>=0.15,<0.16
 pytest>=8,<10

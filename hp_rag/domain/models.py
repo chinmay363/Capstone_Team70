@@ -253,6 +253,12 @@ class PrivacyBudget:
     def epsilon_remaining(self) -> float:
         return self.epsilon_limit - self.epsilon_consumed
 
+    @property
+    def delta_remaining(self) -> float | None:
+        if self.delta_limit is None:
+            return None
+        return self.delta_limit - self.delta_consumed
+
 
 @dataclass(frozen=True, slots=True)
 class VectorMetadata:

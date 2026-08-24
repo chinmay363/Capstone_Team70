@@ -1,11 +1,10 @@
 # Implementation Status
 
-Current Phase: 9
-Current Status: In progress — Phase 8 complete; Phase 9 DP protection next
+Current Phase: 10
+Current Status: In progress — Phase 9 complete; FAISS indexing next
 Last Updated: 2026-08-24
-Last Verified: Phase 8 Ollama embedding service, 2026-08-24
-Next Task: Evaluate and implement a real differential-privacy mechanism for
-embedding protection before permanent vector storage.
+Last Verified: Phase 9 OpenDP embedding protection, 2026-08-24
+Next Task: Add FAISS indexing that accepts only DP-protected vectors.
 
 ## Current system status
 
@@ -178,10 +177,29 @@ provider and a transient embedding service without storing unprotected vectors.
 
 ## Later phases
 
-Phase 9 is the next active phase. Phases 10–22 are not started. The exact intended order is DP;
-FAISS; query protection; HE; context authorization; generation; PPRG;
+Phase 10 is the next active phase. Phases 11–22 are not started. The exact intended order is FAISS;
+query protection; HE; context authorization; generation; PPRG;
 monitoring/audit; deletion; continual learning; frontend; baseline and
 research evaluation.
+
+## Phase 9 — DP embedding protection
+
+- Status: Complete.
+- Started work: OpenDP 0.15.1 was installed and locally verified on Windows
+  Python 3.12. `OpenDPEmbeddingPrivacyProvider` uses OpenDP's vector Laplace
+  mechanism after explicit L1 clipping and checks the mechanism's epsilon
+  accounting against the configured sensitivity. It fails closed for query and
+  output protection, which require later phase-specific definitions.
+- Completed work: `EmbeddingPrivacyService`, `PrivacyBudgetManager`, adaptive
+  privacy-level configuration, separate named budgets, structured operation
+  metadata, configurable epsilon/delta/clipping/sensitivity, and OpenDP
+  vector-Laplace protection are implemented. Unavailable or insufficient
+  budgets fail closed. Query/output methods explicitly fail closed.
+- Tests: `tests/test_privacy.py` adds 4 checks. Project suite: 53 passed.
+- Limits: The implemented mechanism is OpenDP vector Laplace over explicitly
+  L1-clipped vectors; delta is recorded for accounting but this pure-Laplace
+  mechanism reports delta 0. Formal guarantees depend on the stated bounded
+  adjacency/sensitivity assumptions and do not extend to later query/output DP.
 
 ## Current blockers
 
@@ -196,9 +214,9 @@ without its external prerequisites.
 
 ## Last verified commit
 
-The current Git checkpoint records the verified real OpenABE CP-ABE envelope
-implementation. The uncommitted Phase 8 embedding implementation has passed
-its full project test suite and is ready for its checkpoint.
+The current Git checkpoint records the verified Phase 8 embedding service.
+The uncommitted Phase 9 implementation has passed its full project test suite
+and is ready for its checkpoint.
 
 ## Last verified test status
 

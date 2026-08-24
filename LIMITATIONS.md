@@ -7,9 +7,9 @@
 - PII detection is active but limited to deterministic patterns and a
   conservative heuristic; it can produce false positives and false negatives
   and does not establish legal status.
-- No DP mechanism is active; future parameters must be measured for utility
-  and privacy trade-offs. Phase 8 embeddings are transient specifically
-  because raw vectors must not be permanently stored before DP protection.
+- The OpenDP embedding mechanism is limited to vector-Laplace noise after L1
+  clipping. Its guarantee depends on the configured sensitivity and adjacency
+  assumptions; query/output DP and empirical utility measurements remain open.
 - The Ollama embedding service requires a locally provisioned compatible
   model. It is exercised with a local HTTP fake in tests, not an end-to-end
   model inference benchmark.

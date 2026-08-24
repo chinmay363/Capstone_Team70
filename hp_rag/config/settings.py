@@ -38,6 +38,16 @@ def _read_optional_positive_int(name: str, value: str | None) -> int | None:
     return number
 
 
+def _read_nonnegative_float(name: str, value: str) -> float:
+    try:
+        number = float(value)
+    except ValueError as exc:
+        raise ConfigurationError(f"{name} must be a number.") from exc
+    if not 0 <= number < 1:
+        raise ConfigurationError(f"{name} must be within [0, 1).")
+    return number
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Configuration required by the modular backend.
@@ -57,6 +67,9 @@ class Settings:
     embedding_model: str | None
     embedding_dimension: int | None
     dp_embedding_epsilon: float
+    dp_embedding_delta: float
+    dp_embedding_clipping_bound: float
+    dp_embedding_sensitivity: float
     dp_query_epsilon: float
     dp_output_epsilon: float
     kma_provider: str
@@ -112,6 +125,15 @@ class Settings:
             ),
             dp_embedding_epsilon=_read_positive_float(
                 "HP_RAG_DP_EMBEDDING_EPSILON", source.get("HP_RAG_DP_EMBEDDING_EPSILON", "1.0")
+            ),
+            dp_embedding_delta=_read_nonnegative_float(
+                "HP_RAG_DP_EMBEDDING_DELTA", source.get("HP_RAG_DP_EMBEDDING_DELTA", "0.0")
+            ),
+            dp_embedding_clipping_bound=_read_positive_float(
+                "HP_RAG_DP_EMBEDDING_CLIPPING_BOUND", source.get("HP_RAG_DP_EMBEDDING_CLIPPING_BOUND", "1.0")
+            ),
+            dp_embedding_sensitivity=_read_positive_float(
+                "HP_RAG_DP_EMBEDDING_SENSITIVITY", source.get("HP_RAG_DP_EMBEDDING_SENSITIVITY", "1.0")
             ),
             dp_query_epsilon=_read_positive_float(
                 "HP_RAG_DP_QUERY_EPSILON", source.get("HP_RAG_DP_QUERY_EPSILON", "1.0")

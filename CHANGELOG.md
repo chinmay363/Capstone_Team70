@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-08-24 — Phase 9 OpenDP embedding protection
+
+- Added OpenDP vector-Laplace protection after explicit L1 clipping.
+- Added adaptive privacy-level configuration, named independent privacy
+  budgets, accounting, structured operation metadata, and fail-closed budget
+  handling. Query and output DP remain deliberately unavailable.
+- Added four Phase 9 tests.
+
 ## 2026-08-24 — Phase 8 Ollama embedding service
 
 - Added a replaceable Ollama embedding provider and trusted embedding service.

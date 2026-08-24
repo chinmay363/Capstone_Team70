@@ -26,7 +26,9 @@ The provider boundary remains replaceable. Phase 8 adds an Ollama embedding
 provider behind the embedding contract. It uses plaintext only transiently in
 the trusted offline indexing path, records model/dimension/dataset/timestamp/
 configuration with each vector, and does not persist raw vectors before Phase
-9 applies DP protection. Differential privacy, FAISS, CKKS/HE, generation, monitoring, audit,
+9 applies DP protection. OpenDP vector-Laplace protection now applies at this
+boundary with L1 clipping and separate embedding-budget accounting. FAISS,
+CKKS/HE, generation, monitoring, audit,
 deletion, continual learning, HTTP API, and frontend implementation remain
 pending.
 
