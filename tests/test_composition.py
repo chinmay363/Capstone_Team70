@@ -1,0 +1,70 @@
+"""Tests for fail-closed protected HP-RAG runtime composition."""
+
+from __future__ import annotations
+
+import pytest
+
+from hp_rag.application import HP_RAGApplication
+from hp_rag.composition import ProtectedRuntimeFactory, RuntimeSecrets
+from hp_rag.config.settings import Settings
+from hp_rag.exceptions import ConfigurationError
+from hp_rag.identity import InMemoryUserRepository
+from hp_rag.kma import InMemoryProtectedKeyRepository
+from hp_rag.policy import PolicyEnforcementPoint
+from hp_rag.encryption import EncryptedChunkStorageService
+
+
+class FakeMinio:
+    pass
+
+
+def protected_settings(tmp_path):
+    return Settings.from_environment(
+        {
+            "HP_RAG_PROTECTED_MODE": "true",
+            "HP_RAG_STORAGE_PROVIDER": "minio",
+            "HP_RAG_MINIO_ENDPOINT": "minio.local:9000",
+            "HP_RAG_MINIO_BUCKET": "hp-rag",
+            "HP_RAG_OPENABE_ROOT": "/opt/openabe",
+            "HP_RAG_OPENABE_AUTHORITY_DIRECTORY": "/srv/hp-rag-authority",
+            "HP_RAG_HE_PROVIDER": "tenseal",
+            "HP_RAG_OLLAMA_BASE_URL": "http://127.0.0.1:11434",
+            "HP_RAG_EMBEDDING_MODEL": "embedding-model",
+            "HP_RAG_EMBEDDING_DIMENSION": "2",
+        },
+        repository_root=tmp_path,
+    )
+
+
+def secrets() -> RuntimeSecrets:
+    return RuntimeSecrets(b"i" * 32, b"a" * 32, b"d" * 32, b"q" * 32)
+
+
+def test_protected_mode_never_reports_foundation_ready(tmp_path) -> None:
+    with pytest.raises(ConfigurationError):
+        HP_RAGApplication(protected_settings(tmp_path)).start()
+
+
+def test_factory_requires_real_provider_configuration(tmp_path) -> None:
+    settings = protected_settings(tmp_path)
+    runtime = ProtectedRuntimeFactory.create(
+        settings,
+        secrets(),
+        InMemoryUserRepository(()),
+        InMemoryProtectedKeyRepository(),
+        FakeMinio(),
+    )
+    assert isinstance(runtime.pep, PolicyEnforcementPoint)
+    assert isinstance(runtime.storage, EncryptedChunkStorageService)
+
+
+def test_factory_rejects_unprotected_storage_selection(tmp_path) -> None:
+    source = {"HP_RAG_PROTECTED_MODE": "true", "HP_RAG_STORAGE_PROVIDER": "filesystem"}
+    with pytest.raises(ConfigurationError):
+        ProtectedRuntimeFactory.create(
+            Settings.from_environment(source, repository_root=tmp_path),
+            secrets(),
+            InMemoryUserRepository(()),
+            InMemoryProtectedKeyRepository(),
+            FakeMinio(),
+        )

@@ -1,80 +1,31 @@
 # HP-RAG
 
-HP-RAG is a research prototype for hierarchical privacy-preserving
-retrieval-augmented generation (RAG) in enterprise settings. Its target
-architecture separates identity and authorization, key management, data
-privacy, secure retrieval, controlled generation, audit, and deletion.
+HP-RAG is a research prototype for hierarchical privacy-preserving enterprise
+RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
+`hp_rag/` package contains the protected architecture under remediation.
 
-The current repository has completed Phases 0–6 and contains a partial,
-verified Phase 7 implementation: IAM, PIP/PDP/PEP, a prototype KMA,
-per-chunk classification/policy assignment, Enron adaptation, and AES-GCM
-encrypted chunk storage. CP-ABE is not implemented because no usable binding
-is available in the current environment. The preserved Enron baseline remains
-separate under `enron_rag/`.
+## Current state
 
-## Architecture target
+Phases 0–6 are implemented as modular backend components. Remediation has
+integrated Phases 7–12 into a protected composition path, but Phase 7 remains
+blocked on real OpenABE/WSL and MinIO verification, and Phase 8 awaits a real
+Ollama smoke test. Do not begin Phase 13.
 
-- Layer 1: attribute-based access control and per-chunk envelope encryption
-- Layer 2: multi-granular differential privacy
-- Layer 3: FAISS candidate search plus CKKS/HE candidate refinement
-- Layer 4: privacy-preserving response generation
+Protected runtime composition enforces IAM → PIP → PDP → PEP → signed
+authorization capability → KMA → encrypted resource operation. It requires
+OpenABE CP-ABE, MinIO encrypted-object storage, Ollama embeddings, OpenDP,
+FAISS, and TenSEAL. A normal `python -m hp_rag` call is only a non-protected
+configuration check and rejects `HP_RAG_PROTECTED_MODE=true`.
 
-The backend is Python 3.11+; a Next.js/TypeScript frontend is planned for a
-later phase. Ollama, FAISS, and the Enron dataset are external/local
-dependencies configured through environment variables.
-
-## Repository layout
-
-```text
-hp_rag/       Modular backend foundation and provider contracts
-enron_rag/    Preserved legacy Enron baseline RAG
-tests/        Foundation and subsystem tests
-data/enron/   Configured Enron raw and processed data directories (not tracked)
-var/          Local runtime state and audit output (not tracked)
-```
-
-## Quick start
-
-Create a Python 3.11+ virtual environment, install dependencies, then copy
-the example configuration.
+## Validation
 
 ```powershell
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
-Copy-Item .env.example .env
+python -m compileall -q hp_rag tests
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
+python -m pytest -q
 python -m hp_rag
-python -m pytest
 ```
 
-`python -m hp_rag` validates local configuration and creates non-secret
-runtime directories. It does not contact Ollama or any other external
-service.
-
-The existing baseline can be run from its directory after dataset and model
-prerequisites are available:
-
-```powershell
-Set-Location enron_rag
-python data_loader.py
-python embed_index.py
-python rag_pipeline.py
-```
-
-## Configuration
-
-All runtime settings use `HP_RAG_` environment variables. `.env.example`
-contains safe placeholders only. Never store model credentials, tokens, or
-key material in the repository. See [DEVELOPMENT.md](DEVELOPMENT.md) for the
-full setup and [DATASETS.md](DATASETS.md) for Enron data handling.
-
-## Documentation
-
-- [Implementation status](IMPLEMENTATION_STATUS.md)
-- [Architecture](ARCHITECTURE.md)
-- [Security](SECURITY.md)
-- [Privacy](PRIVACY.md)
-- [API contract](API.md)
-- [Development guide](DEVELOPMENT.md)
-- [Experiments](EXPERIMENTS.md)
-- [Limitations](LIMITATIONS.md)
+The latest local run recorded 68 passing tests and six explicit external
+provider skips. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for
+the exact blockers and [DEVELOPMENT.md](DEVELOPMENT.md) for provider setup.

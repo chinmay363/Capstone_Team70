@@ -10,17 +10,16 @@ from uuid import uuid4
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from hp_rag.domain.models import (
-    DecisionEffect,
     DocumentChunk,
     EncryptionKey,
     KeyMetadata,
     KeyVersion,
-    PolicyDecision,
 )
 from hp_rag.exceptions import AuthorizationDeniedError, KeyManagementError, KeyUnavailableError
 from hp_rag.interfaces.providers import KeyManagementProvider
 from hp_rag.kma.master_keys import MasterKeyProvider
 from hp_rag.kma.repositories import ProtectedKeyRecord, ProtectedKeyRepository
+from hp_rag.policy.capabilities import AuthorizationGrant, AuthorizationGrantIssuer
 
 
 class KeyManagementService(KeyManagementProvider):
@@ -33,9 +32,15 @@ class KeyManagementService(KeyManagementProvider):
 
     _dek_size = 32
 
-    def __init__(self, master_keys: MasterKeyProvider, keys: ProtectedKeyRepository):
+    def __init__(
+        self,
+        master_keys: MasterKeyProvider,
+        keys: ProtectedKeyRepository,
+        grant_issuer: AuthorizationGrantIssuer,
+    ):
         self._master_keys = master_keys
         self._keys = keys
+        self._grant_issuer = grant_issuer
 
     def create_chunk_key(self, chunk: DocumentChunk, policy_id: str) -> EncryptionKey:
         if not policy_id:
@@ -47,24 +52,25 @@ class KeyManagementService(KeyManagementProvider):
             version=KeyVersion(key_id=key_id, version=1),
             policy_id=policy_id,
             status="active",
+            resource_id=chunk.chunk_id,
         )
         record = self._wrap(metadata, secrets.token_bytes(self._dek_size))
         self._keys.create(record)
         return record.as_encryption_key()
 
-    def release_key(self, key_id: str, decision: PolicyDecision) -> bytes:
+    def release_key(self, key_id: str, authorization: AuthorizationGrant) -> bytes:
         record = self._keys.get(key_id)
-        self._require_release_authorization(record, decision)
+        self._require_release_authorization(record, authorization)
         return self._unwrap(record)
 
-    def authorize_key_access(self, key_id: str, decision: PolicyDecision) -> None:
+    def authorize_key_access(self, key_id: str, authorization: AuthorizationGrant) -> None:
         """Validate KMA lifecycle and policy authorization without releasing a DEK."""
         record = self._keys.get(key_id)
-        self._require_release_authorization(record, decision)
+        self._require_release_authorization(record, authorization)
 
-    def rotate_key(self, key_id: str, decision: PolicyDecision) -> EncryptionKey:
+    def rotate_key(self, key_id: str, authorization: AuthorizationGrant) -> EncryptionKey:
         record = self._keys.get(key_id)
-        self._require_release_authorization(record, decision)
+        self._require_release_authorization(record, authorization)
         dek = self._unwrap(record)
         version = record.metadata.version.version + 1
         metadata = replace(
@@ -125,11 +131,13 @@ class KeyManagementService(KeyManagementProvider):
             f"{metadata.key_id}:{metadata.version.version}:{metadata.policy_id or ''}"
         ).encode("utf-8")
 
-    @staticmethod
-    def _require_release_authorization(record: ProtectedKeyRecord, decision: PolicyDecision) -> None:
+    def _require_release_authorization(self, record: ProtectedKeyRecord, authorization: AuthorizationGrant) -> None:
         if record.metadata.status != "active":
             raise KeyUnavailableError("Key is revoked or destroyed.")
-        if decision.effect is not DecisionEffect.ALLOW:
-            raise AuthorizationDeniedError("KMA key release requires an allow decision.")
-        if decision.policy_id != record.metadata.policy_id:
+        if not isinstance(authorization, AuthorizationGrant):
+            raise AuthorizationDeniedError("KMA key release requires a PEP authorization capability.")
+        self._grant_issuer.verify(authorization)
+        if authorization.policy_id != record.metadata.policy_id:
             raise AuthorizationDeniedError("KMA decision does not authorize this key policy.")
+        if authorization.resource_id != record.metadata.resource_id:
+            raise AuthorizationDeniedError("KMA capability does not authorize this resource.")

@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from hp_rag.domain.models import (
     AuditEvent,
+    CandidateChunk,
     DeletionResult,
     Document,
     DocumentChunk,
@@ -42,11 +43,11 @@ class KeyManagementProvider(ABC):
         """Create protected key material for one independently encrypted chunk."""
 
     @abstractmethod
-    def release_key(self, key_id: str, decision: PolicyDecision) -> bytes:
+    def release_key(self, key_id: str, decision: object) -> bytes:
         """Release transient key material only for an already-approved policy decision."""
 
     @abstractmethod
-    def authorize_key_access(self, key_id: str, decision: PolicyDecision) -> None:
+    def authorize_key_access(self, key_id: str, decision: object) -> None:
         """Verify lifecycle and policy authorization without releasing symmetric material."""
 
     @abstractmethod
@@ -54,7 +55,7 @@ class KeyManagementProvider(ABC):
         """Make a key unavailable for future decryption."""
 
     @abstractmethod
-    def rotate_key(self, key_id: str, decision: PolicyDecision) -> EncryptionKey:
+    def rotate_key(self, key_id: str, decision: object) -> EncryptionKey:
         """Create a new protected version of a key after authorization."""
 
     @abstractmethod
@@ -106,7 +107,9 @@ class LLMProvider(ABC):
 
 class DifferentialPrivacyProvider(ABC):
     @abstractmethod
-    def protect_embedding(self, embedding: Embedding, budget: PrivacyBudget) -> tuple[Embedding, PrivacyOperation]:
+    def protect_embedding(
+        self, embedding: Embedding, budget: PrivacyBudget, parameters: object | None = None
+    ) -> tuple[Embedding, PrivacyOperation]:
         """Apply configured differential privacy and account for the operation."""
 
     @abstractmethod
@@ -120,8 +123,13 @@ class DifferentialPrivacyProvider(ABC):
 
 class HomomorphicEncryptionProvider(ABC):
     @abstractmethod
-    def refine_candidates(self, request: RetrievalRequest, candidate_ids: Sequence[str]) -> RetrievalResult:
-        """Perform secure candidate refinement after ANN selection."""
+    def refine_candidates(
+        self,
+        query_vector: Sequence[float],
+        candidate_vectors: Mapping[str, Sequence[float]],
+        top_k: int,
+    ) -> Sequence[CandidateChunk]:
+        """Perform encrypted candidate refinement after ANN selection."""
 
 
 class VectorIndexProvider(ABC):

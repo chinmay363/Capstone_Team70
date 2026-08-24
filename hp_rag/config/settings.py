@@ -48,6 +48,15 @@ def _read_nonnegative_float(name: str, value: str) -> float:
     return number
 
 
+def _read_bool(name: str, value: str) -> bool:
+    normalized = value.strip().lower()
+    if normalized in {"1", "true", "yes"}:
+        return True
+    if normalized in {"0", "false", "no"}:
+        return False
+    raise ConfigurationError(f"{name} must be a boolean.")
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Configuration required by the modular backend.
@@ -70,11 +79,21 @@ class Settings:
     dp_embedding_delta: float
     dp_embedding_clipping_bound: float
     dp_embedding_sensitivity: float
+    dp_embedding_budget_epsilon: float
     dp_query_epsilon: float
     dp_output_epsilon: float
     kma_provider: str
     kma_master_key_reference: str | None
     he_provider: str
+    protected_mode: bool
+    storage_provider: str
+    minio_endpoint: str | None
+    minio_bucket: str | None
+    minio_prefix: str
+    minio_secure: bool
+    openabe_root: str | None
+    openabe_authority_directory: str | None
+    openabe_distribution: str
     iam_token_issuer: str
     iam_token_ttl: timedelta
     iam_token_signing_key_reference: str | None
@@ -135,6 +154,9 @@ class Settings:
             dp_embedding_sensitivity=_read_positive_float(
                 "HP_RAG_DP_EMBEDDING_SENSITIVITY", source.get("HP_RAG_DP_EMBEDDING_SENSITIVITY", "1.0")
             ),
+            dp_embedding_budget_epsilon=_read_positive_float(
+                "HP_RAG_DP_EMBEDDING_BUDGET_EPSILON", source.get("HP_RAG_DP_EMBEDDING_BUDGET_EPSILON", "10.0")
+            ),
             dp_query_epsilon=_read_positive_float(
                 "HP_RAG_DP_QUERY_EPSILON", source.get("HP_RAG_DP_QUERY_EPSILON", "1.0")
             ),
@@ -144,6 +166,15 @@ class Settings:
             kma_provider=source.get("HP_RAG_KMA_PROVIDER", "unconfigured"),
             kma_master_key_reference=source.get("HP_RAG_KMA_MASTER_KEY_REFERENCE"),
             he_provider=source.get("HP_RAG_HE_PROVIDER", "unconfigured"),
+            protected_mode=_read_bool("HP_RAG_PROTECTED_MODE", source.get("HP_RAG_PROTECTED_MODE", "false")),
+            storage_provider=source.get("HP_RAG_STORAGE_PROVIDER", "unconfigured").strip().lower(),
+            minio_endpoint=source.get("HP_RAG_MINIO_ENDPOINT"),
+            minio_bucket=source.get("HP_RAG_MINIO_BUCKET"),
+            minio_prefix=source.get("HP_RAG_MINIO_PREFIX", "hp-rag/chunks"),
+            minio_secure=_read_bool("HP_RAG_MINIO_SECURE", source.get("HP_RAG_MINIO_SECURE", "true")),
+            openabe_root=source.get("HP_RAG_OPENABE_ROOT"),
+            openabe_authority_directory=source.get("HP_RAG_OPENABE_AUTHORITY_DIRECTORY"),
+            openabe_distribution=source.get("HP_RAG_OPENABE_DISTRIBUTION", "Ubuntu"),
             iam_token_issuer=source.get("HP_RAG_IAM_TOKEN_ISSUER", "hp-rag-local"),
             iam_token_ttl=timedelta(seconds=iam_ttl_seconds),
             iam_token_signing_key_reference=source.get("HP_RAG_IAM_TOKEN_SIGNING_KEY_REFERENCE"),

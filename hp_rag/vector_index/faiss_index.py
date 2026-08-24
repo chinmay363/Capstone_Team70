@@ -9,9 +9,10 @@ from typing import Sequence
 import faiss
 import numpy as np
 
-from hp_rag.domain.models import CandidateChunk, DocumentChunk, Embedding, LifecycleStatus
+from hp_rag.domain.models import CandidateChunk, DocumentChunk, LifecycleStatus
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.interfaces.providers import VectorIndexProvider
+from hp_rag.privacy.protected_embedding import ProtectedEmbedding, ProtectedEmbeddingAttestor
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,19 +36,21 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
     ABE material, and plaintext chunk content are outside this boundary.
     """
 
-    def __init__(self, dimension: int) -> None:
+    def __init__(self, dimension: int, attestor: ProtectedEmbeddingAttestor) -> None:
         if dimension <= 0:
             raise ConfigurationError("FAISS index dimension must be positive.")
         self._dimension = dimension
+        self._attestor = attestor
         self._records: dict[str, tuple[IndexedVectorMetadata, tuple[float, ...]]] = {}
         self._index = faiss.IndexFlatIP(dimension)
         self._row_chunk_ids: list[str] = []
 
-    def insert(self, chunk: DocumentChunk, embedding: Embedding) -> IndexedVectorMetadata:
+    def insert(self, chunk: DocumentChunk, embedding: ProtectedEmbedding) -> IndexedVectorMetadata:
         if chunk.lifecycle_status is not LifecycleStatus.ACTIVE:
             raise ConfigurationError("Only active chunks may be indexed.")
-        if embedding.metadata.privacy_operation_id is None:
-            raise ConfigurationError("FAISS accepts only DP-protected embeddings.")
+        if not isinstance(embedding, ProtectedEmbedding):
+            raise ConfigurationError("FAISS accepts only DP-protected embeddings issued by the privacy service.")
+        self._attestor.verify(embedding)
         self._validate_vector(embedding.values)
         if embedding.metadata.chunk_id != chunk.chunk_id or embedding.metadata.dataset != chunk.dataset:
             raise ConfigurationError("Embedding identity does not match the indexed chunk.")
@@ -67,6 +70,12 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         self._rebuild()
         return True
 
+    def synchronize_lifecycle(self, chunk: DocumentChunk) -> bool:
+        """Remove a non-active resource from the active index immediately."""
+        if chunk.lifecycle_status is LifecycleStatus.ACTIVE:
+            return False
+        return self.delete(chunk.chunk_id)
+
     def search(self, query_vector: Sequence[float], top_k: int) -> Sequence[CandidateChunk]:
         if top_k <= 0:
             raise ConfigurationError("FAISS top_k must be positive.")
@@ -82,6 +91,16 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
     def metadata_for(self, chunk_id: str) -> IndexedVectorMetadata | None:
         record = self._records.get(chunk_id)
         return None if record is None else record[0]
+
+    def candidate_vectors(self, candidates: Sequence[CandidateChunk]) -> dict[str, tuple[float, ...]]:
+        """Return only current DP-protected vectors for an ANN candidate set."""
+        result: dict[str, tuple[float, ...]] = {}
+        for candidate in candidates:
+            record = self._records.get(candidate.chunk_id)
+            if record is None or record[0].vector_id != candidate.vector_id:
+                continue
+            result[candidate.chunk_id] = record[1]
+        return result
 
     def _validate_vector(self, values: Sequence[float]) -> None:
         if len(values) != self._dimension or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in values):

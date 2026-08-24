@@ -129,6 +129,7 @@ class FileProtectedKeyRepository(ProtectedKeyRepository):
         return {
             "key_type": metadata.key_type,
             "policy_id": metadata.policy_id,
+            "resource_id": metadata.resource_id,
             "status": metadata.status,
             "version": {
                 "created_at": version.created_at.isoformat(),
@@ -162,6 +163,7 @@ class FileProtectedKeyRepository(ProtectedKeyRepository):
             version=key_version,
             policy_id=str(value["policy_id"]) if value.get("policy_id") else None,
             status=str(value["status"]),
+            resource_id=str(value.get("resource_id") or ""),
         )
         nonce = value.get("nonce")
         wrapped_dek = value.get("wrapped_dek")

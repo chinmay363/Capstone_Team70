@@ -223,6 +223,7 @@ class KeyMetadata:
     version: KeyVersion
     policy_id: str | None
     status: str
+    resource_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

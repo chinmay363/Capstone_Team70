@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from hp_rag.config.settings import Settings
+from hp_rag.exceptions import ConfigurationError
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +35,10 @@ class HP_RAGApplication:
         return cls(Settings.from_environment())
 
     def start(self) -> ApplicationStatus:
+        if self._settings.protected_mode:
+            raise ConfigurationError(
+                "Protected mode requires ProtectedRuntimeFactory with injected secrets and real providers."
+            )
         self._settings.ensure_runtime_directories()
         return ApplicationStatus(
             environment=self._settings.environment,

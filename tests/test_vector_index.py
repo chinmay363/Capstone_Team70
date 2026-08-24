@@ -4,21 +4,27 @@ from dataclasses import fields
 
 import pytest
 
-from hp_rag.domain.models import DocumentChunk, Embedding, LifecycleStatus, VectorMetadata
+from hp_rag.domain.models import DocumentChunk, Embedding, LifecycleStatus, PrivacyOperation, VectorMetadata
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.vector_index import FaissProtectedVectorIndex, IndexedVectorMetadata
+from hp_rag.privacy import ProtectedEmbeddingAttestor
 
 
 def chunk(identifier: str = "chunk:1", version: int = 1, lifecycle: LifecycleStatus = LifecycleStatus.ACTIVE) -> DocumentChunk:
     return DocumentChunk("enron", "doc:1", identifier, 0, "not retained", lifecycle_status=lifecycle, version=version)
 
 
-def embedding(identifier: str = "chunk:1", values: tuple[float, ...] = (1.0, 0.0), protected: bool = True) -> Embedding:
-    return Embedding(VectorMetadata("vector:" + identifier, identifier, "model", 2, dataset="enron", privacy_operation_id="dp:1" if protected else None), values)
+ATTESTOR = ProtectedEmbeddingAttestor(b"a" * 32)
+
+
+def embedding(identifier: str = "chunk:1", values: tuple[float, ...] = (1.0, 0.0), protected: bool = True):
+    operation = PrivacyOperation("dp:" + identifier, "opendp_vector_laplace", 1.0, 0.0)
+    raw = Embedding(VectorMetadata("vector:" + identifier, identifier, "model", 2, dataset="enron", privacy_operation_id=operation.operation_id if protected else None), values)
+    return ATTESTOR.attest(raw, operation) if protected else raw
 
 
 def test_dp_vector_insert_retrieval_metadata_and_update() -> None:
-    index = FaissProtectedVectorIndex(2)
+    index = FaissProtectedVectorIndex(2, ATTESTOR)
     index.insert(chunk(), embedding())
     index.insert(chunk("chunk:2"), embedding("chunk:2", (0.0, 1.0)))
     result = index.search((1.0, 0.0), 2)
@@ -30,7 +36,7 @@ def test_dp_vector_insert_retrieval_metadata_and_update() -> None:
 
 
 def test_delete_lifecycle_empty_and_invalid_vectors_fail_safely() -> None:
-    index = FaissProtectedVectorIndex(2)
+    index = FaissProtectedVectorIndex(2, ATTESTOR)
     assert index.search((1.0, 0.0), 1) == ()
     with pytest.raises(ConfigurationError): index.insert(chunk(lifecycle=LifecycleStatus.DELETED), embedding())
     with pytest.raises(ConfigurationError): index.insert(chunk(), embedding(protected=False))

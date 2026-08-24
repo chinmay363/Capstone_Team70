@@ -12,6 +12,7 @@ from hp_rag.privacy import (
     EmbeddingPrivacyService,
     OpenDPEmbeddingPrivacyProvider,
     PrivacyBudgetManager,
+    ProtectedEmbeddingAttestor,
 )
 
 
@@ -42,7 +43,7 @@ def test_embedding_service_consumes_only_dataset_embedding_budget() -> None:
             PrivacyBudget("query:enron", "query", 0.5, delta_limit=0.0),
         )
     )
-    service = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), manager, configuration())
+    service = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), manager, configuration(), ProtectedEmbeddingAttestor(b"a" * 32))
 
     protected = service.protect(embedding(), PrivacyLevel.HIGH)
 
@@ -51,18 +52,36 @@ def test_embedding_service_consumes_only_dataset_embedding_budget() -> None:
     assert manager.available("query:enron").epsilon_remaining == 0.5
 
 
+def test_adaptive_parameters_control_open_dp_and_report_pure_laplace_delta() -> None:
+    manager = PrivacyBudgetManager((PrivacyBudget("embedding:enron", "embedding", 1.0, delta_limit=0.5),))
+    parameters = EmbeddingPrivacyConfiguration(0.5, 0.4, clipping_bound=0.25, sensitivity=0.75)
+    service = EmbeddingPrivacyService(
+        OpenDPEmbeddingPrivacyProvider(9.0, 9.0),
+        manager,
+        AdaptiveEmbeddingPrivacyConfiguration({level: parameters for level in PrivacyLevel}),
+        ProtectedEmbeddingAttestor(b"a" * 32),
+    )
+    protected = service.protect(embedding(), PrivacyLevel.HIGH)
+
+    assert protected.metadata.configuration["l1_clipping_bound"] == "0.25"
+    assert protected.metadata.configuration["l1_sensitivity"] == "0.75"
+    assert protected.privacy_operation.delta == 0.0
+    assert manager.available("embedding:enron").delta_consumed == 0.0
+
+
 def test_embedding_service_fails_closed_when_budget_is_unavailable_or_exhausted() -> None:
     service = EmbeddingPrivacyService(
         OpenDPEmbeddingPrivacyProvider(1.0, 2.0),
         PrivacyBudgetManager((PrivacyBudget("embedding:enron", "embedding", 0.5, delta_limit=0.0),)),
         configuration(1.0),
+        ProtectedEmbeddingAttestor(b"a" * 32),
     )
 
     with pytest.raises(PrivacyBudgetExhaustedError):
         service.protect(embedding(), PrivacyLevel.MEDIUM)
 
     unavailable = EmbeddingPrivacyService(
-        OpenDPEmbeddingPrivacyProvider(1.0, 2.0), PrivacyBudgetManager(()), configuration()
+        OpenDPEmbeddingPrivacyProvider(1.0, 2.0), PrivacyBudgetManager(()), configuration(), ProtectedEmbeddingAttestor(b"a" * 32)
     )
     with pytest.raises(PrivacyBudgetExhaustedError):
         unavailable.protect(embedding(), PrivacyLevel.LOW)

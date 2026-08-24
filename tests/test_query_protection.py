@@ -7,6 +7,7 @@ from hp_rag.exceptions import ConfigurationError, PrivacyBudgetExhaustedError
 from hp_rag.privacy import PrivacyBudgetManager
 from hp_rag.query_protection import ProtectedQuery, QueryProtectionService
 from hp_rag.vector_index import FaissProtectedVectorIndex
+from hp_rag.privacy import ProtectedEmbeddingAttestor
 
 
 def request(query: str = "salary details") -> RetrievalRequest:
@@ -38,7 +39,7 @@ def test_invalid_query_and_missing_budget_manager_are_denied() -> None:
 def test_candidate_handoff_and_minimized_audit_do_not_leak_query() -> None:
     service = QueryProtectionService(b"k" * 32)
     protected = service.protect(request("private salary details"))
-    index = FaissProtectedVectorIndex(2)
+    index = FaissProtectedVectorIndex(2, ProtectedEmbeddingAttestor(b"a" * 32))
     assert service.candidates(protected, (1.0, 0.0), index) == ()
     event = service.audit_event(protected, "accepted")
     assert "private salary" not in repr(event.metadata)

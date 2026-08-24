@@ -1,13 +1,9 @@
 # API
 
-No HTTP API is implemented through the current partial Phase 7 state. `python -m hp_rag` is a local
-configuration/startup check, not a network service.
+No HTTP API is implemented. `hp_rag.composition.ProtectedRuntimeFactory` is an
+internal Python composition boundary, not a network service. It requires
+injected secret material and a real MinIO client in protected mode.
 
-The planned backend API will expose endpoints for authentication, ingestion,
-retrieval, document lifecycle operations, and auditable administration. Each
-endpoint will document its authentication requirement, policy behavior,
-request/response schema, errors, and audit behavior before implementation is
-marked complete.
-
-The current provider contracts are internal Python interfaces and are not a
-public API guarantee.
+Future HTTP routes must authenticate through IAM and use the composed PEP
+authorization path; routes must never construct `PolicyDecision` values for
+KMA or storage directly.

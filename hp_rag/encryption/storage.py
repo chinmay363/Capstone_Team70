@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import secrets
@@ -30,6 +31,8 @@ from hp_rag.domain.models import (
 from hp_rag.exceptions import EncryptionError, ResourceNotFoundError
 from hp_rag.interfaces.providers import AttributeBasedEncryptionProvider
 from hp_rag.kma.service import KeyManagementService
+from hp_rag.encryption.policy_translation import CPABEPolicyTranslator
+from hp_rag.policy.capabilities import AuthorizationGrant
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,6 +289,66 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
         )
 
 
+class MinioEncryptedChunkRepository(EncryptedChunkRepository):
+    """MinIO-backed repository for encrypted HP-RAG chunk records only."""
+
+    def __init__(self, client: object, bucket: str, prefix: str = "chunks") -> None:
+        if not bucket.strip():
+            raise EncryptionError("A MinIO bucket is required for encrypted chunk storage.")
+        self._client = client
+        self._bucket = bucket
+        self._prefix = prefix.strip("/")
+
+    def create(self, record: EncryptedChunkRecord) -> None:
+        object_name = self._object_name(record.metadata.chunk_id)
+        if self._exists(object_name):
+            raise EncryptionError("Encrypted chunk already exists.")
+        payload = json.dumps(FileEncryptedChunkRepository._serialize(record), sort_keys=True).encode("utf-8")
+        try:
+            self._client.put_object(
+                self._bucket,
+                object_name,
+                io.BytesIO(payload),
+                len(payload),
+                content_type="application/json",
+            )
+        except Exception as exc:
+            raise EncryptionError("MinIO encrypted chunk storage is unavailable.") from exc
+
+    def get(self, chunk_id: str) -> EncryptedChunkRecord:
+        response = None
+        try:
+            response = self._client.get_object(self._bucket, self._object_name(chunk_id))
+            payload = response.read()
+            return FileEncryptedChunkRepository._deserialize(json.loads(payload.decode("utf-8")))
+        except Exception as exc:
+            raise ResourceNotFoundError("Encrypted chunk was not found or MinIO is unavailable.") from exc
+        finally:
+            if response is not None:
+                close = getattr(response, "close", None)
+                release = getattr(response, "release_conn", None)
+                if callable(close):
+                    close()
+                if callable(release):
+                    release()
+
+    def _exists(self, object_name: str) -> bool:
+        try:
+            self._client.stat_object(self._bucket, object_name)
+            return True
+        except Exception as exc:
+            code = getattr(exc, "code", "")
+            if code in {"NoSuchKey", "NoSuchObject", "NoSuchBucket"}:
+                return False
+            if "not exist" in str(exc).lower() or "not found" in str(exc).lower():
+                return False
+            raise EncryptionError("Unable to verify MinIO encrypted chunk storage.") from exc
+
+    def _object_name(self, chunk_id: str) -> str:
+        encoded = base64.urlsafe_b64encode(chunk_id.encode("utf-8")).decode("ascii").rstrip("=")
+        return f"{self._prefix}/{encoded}.json" if self._prefix else f"{encoded}.json"
+
+
 class EncryptedChunkStorageService:
     """Encrypts chunks with AES-GCM and optionally CP-ABE-protected DEK envelopes."""
 
@@ -294,23 +357,28 @@ class EncryptedChunkStorageService:
         kma: KeyManagementService,
         repository: EncryptedChunkRepository,
         abe_provider: AttributeBasedEncryptionProvider | None = None,
+        cpabe_translator: CPABEPolicyTranslator | None = None,
+        protected_mode: bool = False,
     ):
         self._kma = kma
         self._repository = repository
         self._abe_provider = abe_provider
+        self._cpabe_translator = cpabe_translator
+        self._protected_mode = protected_mode
+        if protected_mode and (abe_provider is None or cpabe_translator is None):
+            raise EncryptionError("Protected HP-RAG storage requires real CP-ABE provider and policy translator.")
 
     def encrypt_and_store(
         self,
         chunk: DocumentChunk,
-        decision: PolicyDecision,
-        abe_policy: str | None = None,
+        authorization: AuthorizationGrant,
     ) -> EncryptedChunkRecord:
         if not chunk.access_policy_id:
             raise EncryptionError("Chunk policy assignment is required before encryption.")
-        if self._abe_provider is not None and not abe_policy:
-            raise EncryptionError("A CP-ABE policy is required when an ABE provider is configured.")
+        if self._abe_provider is not None and self._cpabe_translator is None:
+            raise EncryptionError("A CP-ABE policy translator is required when an ABE provider is configured.")
         key = self._kma.create_chunk_key(chunk, chunk.access_policy_id)
-        dek = self._kma.release_key(key.metadata.key_id, decision)
+        dek = self._kma.release_key(key.metadata.key_id, authorization)
         metadata = ProtectedChunkMetadata.from_chunk(
             chunk,
             key.metadata.key_id,
@@ -321,11 +389,8 @@ class EncryptedChunkStorageService:
             ciphertext = AESGCM(dek).encrypt(nonce, chunk.content.encode("utf-8"), self._aad(metadata))
         except Exception as exc:
             raise EncryptionError("Chunk encryption failed.") from exc
-        protected_dek = (
-            self._abe_provider.protect_dek(dek, abe_policy)
-            if self._abe_provider is not None and abe_policy is not None
-            else None
-        )
+        abe_policy = self._cpabe_translator.expression_for(chunk) if self._cpabe_translator is not None else None
+        protected_dek = self._abe_provider.protect_dek(dek, abe_policy) if self._abe_provider is not None else None
         record = EncryptedChunkRecord(
             metadata=metadata,
             nonce=nonce,
@@ -337,26 +402,23 @@ class EncryptedChunkStorageService:
         self._repository.create(record)
         return record
 
-    def decrypt(self, chunk_id: str, decision: PolicyDecision) -> DocumentChunk:
+    def decrypt(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
         record = self._repository.get(chunk_id)
         if record.abe_protected_dek is not None:
             raise EncryptionError("CP-ABE-protected chunks require attribute-based decryption.")
-        dek = self._kma.release_key(record.metadata.encryption_key_id, decision)
+        dek = self._kma.release_key(record.metadata.encryption_key_id, authorization)
         return self._decrypt_record(record, dek)
 
-    def decrypt_with_attributes(
-        self,
-        chunk_id: str,
-        decision: PolicyDecision,
-        principal_id: str,
-        attributes: tuple[str, ...],
-    ) -> DocumentChunk:
-        """Decrypt an ABE envelope after KMA confirms the requesting policy."""
+    def decrypt_with_attributes(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
+        """Decrypt an ABE envelope using attributes bound to a PEP capability."""
         record = self._repository.get(chunk_id)
-        if self._abe_provider is None or record.abe_protected_dek is None:
+        if self._abe_provider is None or self._cpabe_translator is None or record.abe_protected_dek is None:
             raise EncryptionError("The requested chunk does not have an ABE-protected DEK envelope.")
-        self._kma.authorize_key_access(record.metadata.encryption_key_id, decision)
-        user_key = self._abe_provider.issue_user_key(principal_id, attributes)
+        self._kma.authorize_key_access(record.metadata.encryption_key_id, authorization)
+        user_key = self._abe_provider.issue_user_key(
+            authorization.subject_id,
+            self._cpabe_translator.attributes_for(authorization),
+        )
         dek = self._abe_provider.recover_dek(record.abe_protected_dek, user_key)
         return self._decrypt_record(record, dek)
 

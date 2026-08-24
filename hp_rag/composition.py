@@ -1,0 +1,142 @@
+"""Explicit protected-runtime composition for the HP-RAG security boundary."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from hp_rag.config.settings import Settings
+from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
+from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
+from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
+from hp_rag.exceptions import ConfigurationError
+from hp_rag.he import TenSEALCKKSProvider
+from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
+from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
+from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, RuleBasedPolicyEngine
+from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, PrivacyBudgetManager, ProtectedEmbeddingAttestor
+from hp_rag.query_protection import QueryProtectionService
+from hp_rag.retrieval import SecureRetrievalService
+from hp_rag.vector_index import FaissProtectedVectorIndex
+
+
+@dataclass(frozen=True, slots=True)
+class RuntimeSecrets:
+    """Secret material injected from a deployment secret provider, never Settings."""
+
+    iam_signing_key: bytes
+    authorization_capability_key: bytes
+    dp_attestation_key: bytes
+    query_reference_key: bytes
+    minio_access_key: str | None = None
+    minio_secret_key: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectedRuntime:
+    """Composed services for protected indexing and retrieval operations."""
+
+    iam: IAMService
+    pep: PolicyEnforcementPoint
+    storage: EncryptedChunkStorageService
+    embeddings: EmbeddingService
+    privacy: EmbeddingPrivacyService
+    index: FaissProtectedVectorIndex
+    retrieval: SecureRetrievalService
+
+
+class ProtectedRuntimeFactory:
+    """Builds protected mode only when real provider configuration is complete."""
+
+    @staticmethod
+    def create(
+        settings: Settings,
+        secrets: RuntimeSecrets,
+        users: UserRepository,
+        protected_keys: ProtectedKeyRepository,
+        minio_client: object | None = None,
+    ) -> ProtectedRuntime:
+        if not settings.protected_mode:
+            raise ConfigurationError("Protected runtime composition requires HP_RAG_PROTECTED_MODE=true.")
+        if settings.storage_provider != "minio":
+            raise ConfigurationError("Protected runtime requires HP_RAG_STORAGE_PROVIDER=minio.")
+        if settings.he_provider.strip().lower() != "tenseal":
+            raise ConfigurationError("Protected runtime requires HP_RAG_HE_PROVIDER=tenseal.")
+        if not all((settings.openabe_root, settings.openabe_authority_directory, settings.minio_bucket, settings.minio_endpoint)):
+            raise ConfigurationError("Protected runtime requires OpenABE and MinIO configuration.")
+        if not settings.ollama_base_url or not settings.embedding_model:
+            raise ConfigurationError("Protected runtime requires configured Ollama embeddings.")
+        grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
+        pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants)
+        kma = KeyManagementService(
+            LocalFileMasterKeyProvider(settings.storage_root / "kma" / "master.key"),
+            protected_keys,
+            grants,
+        )
+        abe = OpenABECommandProvider(
+            settings.openabe_root,
+            settings.openabe_authority_directory,
+            settings.openabe_distribution,
+        )
+        storage = EncryptedChunkStorageService(
+            kma,
+            MinioEncryptedChunkRepository(
+                minio_client or ProtectedRuntimeFactory._minio_client(settings, secrets),
+                settings.minio_bucket,
+                settings.minio_prefix,
+            ),
+            abe,
+            CPABEPolicyTranslator(),
+            protected_mode=True,
+        )
+        iam = IAMService(
+            users,
+            HMACTokenCodec(secrets.iam_signing_key, settings.iam_token_issuer, settings.iam_token_ttl),
+        )
+        embeddings = EmbeddingService(
+            OllamaEmbeddingProvider(settings.ollama_base_url, settings.embedding_model, settings.embedding_dimension)
+        )
+        configuration = EmbeddingPrivacyConfiguration(
+            settings.dp_embedding_epsilon,
+            settings.dp_embedding_delta,
+            settings.dp_embedding_clipping_bound,
+            settings.dp_embedding_sensitivity,
+        )
+        adaptive = AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel})
+        attestor = ProtectedEmbeddingAttestor(secrets.dp_attestation_key)
+        privacy = EmbeddingPrivacyService(
+            OpenDPEmbeddingPrivacyProvider(settings.dp_embedding_clipping_bound, settings.dp_embedding_sensitivity),
+            PrivacyBudgetManager((
+                PrivacyBudget(
+                    f"embedding:{settings.dataset_name}",
+                    "embedding",
+                    settings.dp_embedding_budget_epsilon,
+                    delta_limit=0.0,
+                ),
+            )),
+            adaptive,
+            attestor,
+        )
+        dimension = settings.embedding_dimension
+        if dimension is None:
+            raise ConfigurationError("Protected runtime requires HP_RAG_EMBEDDING_DIMENSION for FAISS and CKKS.")
+        index = FaissProtectedVectorIndex(dimension, attestor)
+        retrieval = SecureRetrievalService(
+            QueryProtectionService(secrets.query_reference_key),
+            index,
+            TenSEALCKKSProvider(dimension),
+        )
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval)
+
+    @staticmethod
+    def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:
+        if not secrets.minio_access_key or not secrets.minio_secret_key:
+            raise ConfigurationError("Protected runtime requires injected MinIO credentials.")
+        try:
+            from minio import Minio
+        except ImportError as exc:
+            raise ConfigurationError("The configured protected runtime requires the MinIO Python dependency.") from exc
+        return Minio(
+            settings.minio_endpoint or "",
+            access_key=secrets.minio_access_key,
+            secret_key=secrets.minio_secret_key,
+            secure=settings.minio_secure,
+        )

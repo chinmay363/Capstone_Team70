@@ -6,11 +6,13 @@ from hp_rag.encryption.storage import (
     EncryptedChunkStorageService,
     FileEncryptedChunkRepository,
     InMemoryEncryptedChunkRepository,
+    MinioEncryptedChunkRepository,
     ProtectedChunkMetadata,
 )
 from hp_rag.encryption.openabe import OpenABECommandProvider
+from hp_rag.encryption.policy_translation import CPABEPolicyTranslator
 
 __all__ = [
-    "EncryptedChunkRecord", "EncryptedChunkRepository", "EncryptedChunkStorageService",
-    "FileEncryptedChunkRepository", "InMemoryEncryptedChunkRepository", "OpenABECommandProvider", "ProtectedChunkMetadata",
+    "CPABEPolicyTranslator", "EncryptedChunkRecord", "EncryptedChunkRepository", "EncryptedChunkStorageService",
+    "FileEncryptedChunkRepository", "InMemoryEncryptedChunkRepository", "MinioEncryptedChunkRepository", "OpenABECommandProvider", "ProtectedChunkMetadata",
 ]

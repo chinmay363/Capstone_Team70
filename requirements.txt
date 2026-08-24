@@ -4,4 +4,5 @@ cryptography>=44,<46
 faiss-cpu>=1.15,<1.16
 opendp>=0.15,<0.16
 tenseal>=0.3,<0.4
+minio>=7,<8
 pytest>=8,<10

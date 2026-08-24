@@ -9,9 +9,10 @@ import tenseal as ts
 
 from hp_rag.domain.models import CandidateChunk
 from hp_rag.exceptions import ConfigurationError, ExternalServiceError
+from hp_rag.interfaces.providers import HomomorphicEncryptionProvider
 
 
-class TenSEALCKKSProvider:
+class TenSEALCKKSProvider(HomomorphicEncryptionProvider):
     """Perform CKKS dot-product refinement inside a trusted key-holding boundary.
 
     TenSEAL uses Microsoft SEAL. This provider owns secret decryption material;
@@ -55,6 +56,15 @@ class TenSEALCKKSProvider:
             score = self.decrypt_score(self.encrypted_dot(encrypted_query, self.encrypt(vector)))
             scores.append(CandidateChunk(candidate_id, score, candidate_id))
         return tuple(sorted(scores, key=lambda item: item.score, reverse=True)[:top_k])
+
+    def refine_candidates(
+        self,
+        query_vector: Sequence[float],
+        candidate_vectors: Mapping[str, Sequence[float]],
+        top_k: int,
+    ) -> tuple[CandidateChunk, ...]:
+        """Refine only the supplied ANN candidate vectors with CKKS arithmetic."""
+        return self.rerank(query_vector, candidate_vectors, top_k)
 
     def _validate(self, values: Sequence[float]) -> None:
         if len(values) != self._dimension or any(not isinstance(value, (int, float)) or not math.isfinite(value) for value in values):

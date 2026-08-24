@@ -2,34 +2,38 @@ from pathlib import Path
 
 import pytest
 
-from hp_rag.domain.models import DecisionEffect, DocumentChunk, PolicyDecision
+from hp_rag.domain.models import ClearanceLevel, DecisionEffect, DocumentChunk, PolicyDecision, Role, User
 from hp_rag.exceptions import AuthorizationDeniedError, KeyUnavailableError
 from hp_rag.kma import InMemoryProtectedKeyRepository, KeyManagementService, LocalFileMasterKeyProvider
+from hp_rag.policy import AuthorizationGrantIssuer
 
 
-def make_service(tmp_path: Path) -> tuple[KeyManagementService, InMemoryProtectedKeyRepository, Path]:
+def make_service(tmp_path: Path) -> tuple[KeyManagementService, InMemoryProtectedKeyRepository, Path, AuthorizationGrantIssuer]:
     key_path = tmp_path / "kma" / "master.key"
     repository = InMemoryProtectedKeyRepository()
-    return KeyManagementService(LocalFileMasterKeyProvider(key_path), repository), repository, key_path
+    issuer = AuthorizationGrantIssuer(b"a" * 32)
+    return KeyManagementService(LocalFileMasterKeyProvider(key_path), repository, issuer), repository, key_path, issuer
 
 
-def make_chunk() -> DocumentChunk:
-    return DocumentChunk("enron", "doc-1", "doc-1:0", 0, "Sensitive context")
+def make_chunk(policy_id: str = "policy-1") -> DocumentChunk:
+    return DocumentChunk("enron", "doc-1", "doc-1:0", 0, "Sensitive context", access_policy_id=policy_id)
 
 
-def allow() -> PolicyDecision:
-    return PolicyDecision(DecisionEffect.ALLOW, "policy-1", "Authorized by PDP")
+def decision(policy_id: str = "policy-1") -> PolicyDecision:
+    return PolicyDecision(DecisionEffect.ALLOW, policy_id, "Authorized by PDP")
 
 
-def deny() -> PolicyDecision:
-    return PolicyDecision(DecisionEffect.DENY, "policy-1", "Denied by PDP")
+def grant(issuer: AuthorizationGrantIssuer, chunk: DocumentChunk):
+    user = User("usr-1", Role("researcher"), "research", ClearanceLevel.L2, frozenset({"enron"}), "research", "active")
+    return issuer.issue(user, chunk, decision(chunk.access_policy_id or ""))
 
 
 def test_kma_creates_wrapped_dek_and_releases_only_after_allow(tmp_path: Path) -> None:
-    service, repository, master_key_path = make_service(tmp_path)
-    key = service.create_chunk_key(make_chunk(), "policy-1")
+    service, repository, master_key_path, issuer = make_service(tmp_path)
+    chunk = make_chunk()
+    key = service.create_chunk_key(chunk, "policy-1")
 
-    material = service.release_key(key.metadata.key_id, allow())
+    material = service.release_key(key.metadata.key_id, grant(issuer, chunk))
     record = repository.get(key.metadata.key_id)
 
     assert len(material) == 32
@@ -39,37 +43,40 @@ def test_kma_creates_wrapped_dek_and_releases_only_after_allow(tmp_path: Path) -
 
 
 def test_kma_denies_key_release_without_pdp_allow(tmp_path: Path) -> None:
-    service, _, _ = make_service(tmp_path)
+    service, _, _, _ = make_service(tmp_path)
     key = service.create_chunk_key(make_chunk(), "policy-1")
 
     with pytest.raises(AuthorizationDeniedError):
-        service.release_key(key.metadata.key_id, deny())
+        service.release_key(key.metadata.key_id, PolicyDecision(DecisionEffect.ALLOW, "policy-1", "forged"))
 
 
 def test_kma_denies_policy_mismatch(tmp_path: Path) -> None:
-    service, _, _ = make_service(tmp_path)
+    service, _, _, issuer = make_service(tmp_path)
     key = service.create_chunk_key(make_chunk(), "policy-1")
-    other_policy_allow = PolicyDecision(DecisionEffect.ALLOW, "policy-2", "Other policy")
+    other_policy_allow = grant(issuer, make_chunk("policy-2"))
 
     with pytest.raises(AuthorizationDeniedError):
         service.release_key(key.metadata.key_id, other_policy_allow)
 
 
 def test_rotation_preserves_dek_but_changes_protected_version(tmp_path: Path) -> None:
-    service, _, _ = make_service(tmp_path)
-    key = service.create_chunk_key(make_chunk(), "policy-1")
-    first_material = service.release_key(key.metadata.key_id, allow())
+    service, _, _, issuer = make_service(tmp_path)
+    chunk = make_chunk()
+    key = service.create_chunk_key(chunk, "policy-1")
+    authorization = grant(issuer, chunk)
+    first_material = service.release_key(key.metadata.key_id, authorization)
 
-    rotated = service.rotate_key(key.metadata.key_id, allow())
+    rotated = service.rotate_key(key.metadata.key_id, authorization)
 
     assert rotated.metadata.version.version == 2
-    assert service.release_key(key.metadata.key_id, allow()) == first_material
+    assert service.release_key(key.metadata.key_id, authorization) == first_material
 
 
 @pytest.mark.parametrize("operation", ["revoke", "destroy"])
 def test_revoked_or_destroyed_keys_cannot_be_released(tmp_path: Path, operation: str) -> None:
-    service, _, _ = make_service(tmp_path)
-    key = service.create_chunk_key(make_chunk(), "policy-1")
+    service, _, _, issuer = make_service(tmp_path)
+    chunk = make_chunk()
+    key = service.create_chunk_key(chunk, "policy-1")
 
     if operation == "revoke":
         service.revoke_key(key.metadata.key_id, "Deletion request")
@@ -77,4 +84,4 @@ def test_revoked_or_destroyed_keys_cannot_be_released(tmp_path: Path, operation:
         service.destroy_key(key.metadata.key_id, "Deletion request")
 
     with pytest.raises(KeyUnavailableError):
-        service.release_key(key.metadata.key_id, allow())
+        service.release_key(key.metadata.key_id, grant(issuer, chunk))
