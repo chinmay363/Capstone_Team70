@@ -15,3 +15,8 @@ HP-RAG FAISS index. Query budgets are separate from embedding budgets. Current
 query handling minimizes persistence with a keyed reference but does not claim
 query encryption, semantic privacy, or query DP: query text/vector are
 transient within the trusted retrieval process before CKKS candidate refinement.
+
+Generation receives transient, already-authorized plaintext context only. The
+Ollama generation provider does not persist or log that context and returns
+non-content source citations. Output privacy and response sanitization are
+deferred to Phase 15; Phase 14 does not claim output DP.

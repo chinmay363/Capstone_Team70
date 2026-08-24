@@ -8,6 +8,7 @@ from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.exceptions import ConfigurationError
+from hp_rag.generation import GenerationService, OllamaLLMProvider
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
@@ -42,6 +43,7 @@ class ProtectedRuntime:
     index: FaissProtectedVectorIndex
     retrieval: SecureRetrievalService
     context_reconstruction: ContextReconstructionService
+    generation: GenerationService
 
 
 class ProtectedRuntimeFactory:
@@ -64,8 +66,8 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires HP_RAG_HE_PROVIDER=tenseal.")
         if not all((settings.openabe_root, settings.openabe_authority_directory, settings.minio_bucket, settings.minio_endpoint)):
             raise ConfigurationError("Protected runtime requires OpenABE and MinIO configuration.")
-        if not settings.ollama_base_url or not settings.embedding_model:
-            raise ConfigurationError("Protected runtime requires configured Ollama embeddings.")
+        if not settings.ollama_base_url or not settings.embedding_model or not settings.ollama_model:
+            raise ConfigurationError("Protected runtime requires configured Ollama embedding and generation models.")
         if policies is None:
             raise ConfigurationError("Protected runtime requires an injected assigned-policy repository.")
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
@@ -129,7 +131,11 @@ class ProtectedRuntimeFactory:
             TenSEALCKKSProvider(dimension),
         )
         context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies)
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction)
+        generation = GenerationService(
+            context_reconstruction,
+            OllamaLLMProvider(settings.ollama_base_url, settings.ollama_model),
+        )
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, generation)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

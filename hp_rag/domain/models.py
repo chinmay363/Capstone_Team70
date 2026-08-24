@@ -312,11 +312,23 @@ class GenerationRequest:
 
 
 @dataclass(frozen=True, slots=True)
+class ContextCitation:
+    """Non-content provenance for one chunk admitted to generation."""
+
+    dataset: str
+    document_id: str
+    chunk_id: str
+    chunk_index: int
+    version: int
+
+
+@dataclass(frozen=True, slots=True)
 class GenerationResult:
     request_id: str
     response: str
     model_identifier: str
     privacy_operations: tuple[PrivacyOperation, ...] = ()
+    citations: tuple[ContextCitation, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)

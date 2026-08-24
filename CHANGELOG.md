@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-08-24 — Phase 14 Ollama generation
+
+- Added `GenerationService` and `OllamaLLMProvider` to the protected runtime.
+  Generation always reconstructs authorized context through the existing
+  IAM → PIP/PDP/PEP → KMA boundary before calling local `/api/generate`.
+- Added citation provenance for the authorized chunks actually sent to Ollama,
+  fail-closed provider/error handling, empty-context model avoidance, and
+  security coverage proving a denied/tampered candidate is not exposed.
+- Added an opt-in real Windows-host Ollama generation smoke test. It passed
+  against the existing `llama3.2:1b` model: **1 passed**. Focused tests:
+  **20 passed, 1 opt-in skip**; full Windows regression: **87 passed, 8 gated
+  external-provider skips**.
+
 ## 2026-08-24 — Phase 13 chunk-level authorization and context reconstruction
 
 - Added the fail-closed `ContextReconstructionService` and injected assigned-

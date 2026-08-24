@@ -9,6 +9,7 @@ from hp_rag.composition import ProtectedRuntimeFactory, RuntimeSecrets
 from hp_rag.config.settings import Settings
 from hp_rag.embeddings import OllamaEmbeddingProvider
 from hp_rag.exceptions import ConfigurationError
+from hp_rag.generation import GenerationService
 from hp_rag.identity import InMemoryUserRepository
 from hp_rag.kma import InMemoryProtectedKeyRepository
 from hp_rag.policy import InMemoryPolicyRepository, PolicyEnforcementPoint
@@ -30,6 +31,7 @@ def protected_settings(tmp_path):
             "HP_RAG_OPENABE_AUTHORITY_DIRECTORY": "/srv/hp-rag-authority",
             "HP_RAG_HE_PROVIDER": "tenseal",
             "HP_RAG_OLLAMA_BASE_URL": "http://127.0.0.1:11434",
+            "HP_RAG_OLLAMA_MODEL": "generation-model",
             "HP_RAG_EMBEDDING_MODEL": "embedding-model",
             "HP_RAG_EMBEDDING_DIMENSION": "2",
         },
@@ -60,6 +62,7 @@ def test_factory_requires_real_provider_configuration(tmp_path) -> None:
     assert isinstance(runtime.storage, EncryptedChunkStorageService)
     assert isinstance(runtime.embeddings._provider, OllamaEmbeddingProvider)
     assert runtime.context_reconstruction is not None
+    assert isinstance(runtime.generation, GenerationService)
 
 
 def test_factory_rejects_unprotected_storage_selection(tmp_path) -> None:

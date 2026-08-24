@@ -12,6 +12,13 @@ returns only chunks that independently pass PIP/PDP/PEP and KMA-backed
 decryption. A future HTTP route must call this boundary rather than decrypting
 retrieval candidates directly.
 
+The protected generation handoff is
+`runtime.generation.generate(request, credential, query_vector)`. It always
+performs that reconstruction before calling Ollama, never accepts caller-supplied
+raw context, and returns citations derived from the authorized chunks actually
+used. Empty context returns a safe response without a model call; provider
+errors are surfaced rather than falling back to an alternate generation path.
+
 Future HTTP routes must authenticate through IAM and use the composed PEP
 authorization path; routes must never construct `PolicyDecision` values for
 KMA or storage directly.

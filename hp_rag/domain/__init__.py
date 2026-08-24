@@ -3,6 +3,7 @@
 from hp_rag.domain.models import (
     AuditEvent,
     CandidateChunk,
+    ContextCitation,
     DataClassificationResult,
     DeletionRequest,
     DeletionResult,
@@ -32,7 +33,7 @@ from hp_rag.domain.models import (
 )
 
 __all__ = [
-    "AuditEvent", "CandidateChunk", "DataClassificationResult", "DeletionRequest",
+    "AuditEvent", "CandidateChunk", "ContextCitation", "DataClassificationResult", "DeletionRequest",
     "DeletionResult", "DeletionVerificationResult", "Document", "DocumentChunk",
     "Embedding", "EncryptionKey", "GenerationRequest", "GenerationResult", "KeyMetadata",
     "KeyVersion", "PIIFinding", "Policy", "PolicyContext", "PolicyDecision", "PolicyRule",

@@ -43,3 +43,11 @@ reconstruction authenticates the caller, resolves each candidate's encrypted
 metadata and assigned policy through an injected `PolicyRepository`, then uses
 the existing PIP/PDP/PEP capability path before KMA-backed decryption. A
 missing policy or denied decision contributes no plaintext context.
+
+## AD-008 — Context-bound local generation
+
+Generation has no parallel raw-context path. `GenerationService` invokes the
+policy-resolved context reconstruction boundary and passes only its authorized
+chunks to the configured local Ollama provider. The generated result carries
+non-content source citations derived from those chunks. Empty context does not
+invoke a model, and provider failures surface as fail-closed errors.

@@ -11,8 +11,8 @@ python -m pytest -q
 ```
 
 Protected mode requires `HP_RAG_PROTECTED_MODE=true`, `HP_RAG_STORAGE_PROVIDER=minio`,
-`HP_RAG_HE_PROVIDER=tenseal`, an Ollama embedding model/dimension, OpenABE WSL
-paths, MinIO endpoint/bucket settings, and secrets injected into
+`HP_RAG_HE_PROVIDER=tenseal`, Ollama embedding and generation models/dimension,
+OpenABE WSL paths, MinIO endpoint/bucket settings, and secrets injected into
 `ProtectedRuntimeFactory`. Do not place signing keys, MinIO credentials, KMA
 root keys, CP-ABE authority material, or datasets in `.env` or Git.
 
@@ -24,6 +24,9 @@ python -m pytest -q tests/test_openabe_envelope.py
 $env:HP_RAG_RUN_OLLAMA_INTEGRATION='1'
 $env:HP_RAG_EMBEDDING_MODEL='<local-model>'
 python -m pytest -q tests/test_ollama_integration.py
+$env:HP_RAG_RUN_OLLAMA_GENERATION_INTEGRATION='1'
+$env:HP_RAG_OLLAMA_MODEL='<local-generation-model>'
+python -m pytest -q tests/test_ollama_generation_integration.py
 $env:HP_RAG_RUN_MINIO_INTEGRATION='1'
 $env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
 $env:HP_RAG_MINIO_BUCKET='hp-rag-integration'
@@ -56,3 +59,5 @@ The opt-in test passed against the local Windows MinIO container on 2026-08-24.
 Protected runtime composition also requires an injected `PolicyRepository`
 containing the policies assigned during ingestion. Context reconstruction fails
 closed when that repository is unavailable or a candidate policy is missing.
+Protected generation must call `runtime.generation.generate(...)`; it never
+accepts a caller-provided plaintext context.

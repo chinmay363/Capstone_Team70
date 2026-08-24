@@ -7,15 +7,17 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 ## Current state
 
 Phases 0–6 are implemented as modular backend components. Remediation has
-integrated Phases 7–13 into a protected composition path. Real OpenABE/WSL,
-Windows-host Ollama, and live Windows MinIO verification now pass. Chunk-level
-authorization and minimal context reconstruction now follow protected
-retrieval. Do not begin Phase 14.
+integrated Phases 7–14 into a protected composition path. Real OpenABE/WSL,
+Windows-host Ollama embeddings and generation, and live Windows MinIO
+verification now pass. Chunk-level authorization and minimal context
+reconstruction feed local Ollama generation only after authorization; responses
+retain non-content source citations. Do not begin Phase 15.
 
 Protected runtime composition enforces IAM → PIP → PDP → PEP → signed
 authorization capability → KMA → encrypted resource operation. It requires
-OpenABE CP-ABE, MinIO encrypted-object storage, Ollama embeddings, OpenDP,
-FAISS, TenSEAL, and an injected assigned-policy repository. A normal
+OpenABE CP-ABE, MinIO encrypted-object storage, Ollama embeddings and
+generation, OpenDP, FAISS, TenSEAL, and an injected assigned-policy repository.
+A normal
 `python -m hp_rag` call is only a non-protected
 configuration check and rejects `HP_RAG_PROTECTED_MODE=true`.
 

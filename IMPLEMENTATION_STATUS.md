@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 13 — chunk-level authorization and context reconstruction
-Current Status: Phases 7–13 are implemented and verified; Phases 7 and 8 have real-provider verification.
+Current Phase: 14 — Ollama generation
+Current Status: Phases 7–14 are implemented and verified; Phases 7, 8, and 14 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review the Phase 13 checkpoint. Phase 14 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 14 checkpoint. Phase 15 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -11,7 +11,8 @@ The protected runtime composes IAM, PIP/PDP/PEP, signed authorization
 capabilities, KMA, mandatory CP-ABE storage, Ollama embeddings, OpenDP,
 attested FAISS vectors, query minimization, and TenSEAL CKKS refinement.
 `ProtectedRuntimeFactory` rejects protected mode unless MinIO, OpenABE,
-Ollama, TenSEAL, injected secret material, and an embedding dimension are
+Ollama embedding and generation models, TenSEAL, injected secret material, and
+an embedding dimension are
 configured. The ordinary startup check refuses protected mode rather than
 reporting it ready without those controls.
 
@@ -111,13 +112,33 @@ Status: IMPLEMENTED.
   `PolicyRepository`; it exposes `context_reconstruction` alongside protected
   retrieval.
 
+### Phase 14 — Ollama generation
+
+Status: IMPLEMENTED.
+
+- `GenerationService` has no raw-context entry point. It calls the existing
+  context-reconstruction boundary with the IAM credential and query vector, so
+  Ollama receives only chunks that independently passed PIP/PDP/PEP and
+  KMA-backed decryption.
+- `OllamaLLMProvider` calls local `/api/generate` with a non-streaming request,
+  validates configuration and response shape, and fails closed on service,
+  model, transport, or decoding errors. It neither persists nor logs context
+  plaintext or secrets.
+- Each generated result carries citations containing dataset, document ID,
+  chunk ID, chunk index, and version from the authorized chunks actually sent.
+  An empty authorized context returns the safe `I don't know.` response without
+  invoking the model.
+- The explicitly opt-in Windows-host test used the existing `llama3.2:1b`
+  service and passed (`test_ollama_generation_integration.py`: **1 passed**).
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  70 passed, 7 skipped.
+  **87 passed, 8 skipped**.
 - Windows real MinIO integration: `tests/test_minio_integration.py`: 1 passed.
 - Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
-- Phase 13 context/security tests: 25 passed.
+- Phase 13/14 context and generation security tests: 20 passed, 1 opt-in
+  external-provider skip.
 - Ubuntu/WSL OpenABE suite: 5 passed.
 - `python -m compileall -q hp_rag tests`: passed.
 - `python -m hp_rag`: passed in non-protected development mode.
@@ -129,7 +150,8 @@ Status: IMPLEMENTED.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- There is no HTTP API, generation, audit-chain, deletion, or frontend phase.
+- There is no HTTP API, audit-chain, deletion, or frontend phase. Output
+  privacy and response sanitization remain Phase 15 work.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 14 has not been started and remains out of scope for this checkpoint.
+Phase 15 has not been started and remains out of scope for this checkpoint.

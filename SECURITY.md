@@ -20,6 +20,11 @@ unencrypted local storage.
   refined candidate independently through PIP/PDP/PEP. Candidate IDs have no
   key-release authority. Only a signed allow grant reaches KMA, and only the
   resulting successful decrypt enters plaintext context.
+- Generation calls that context-reconstruction boundary rather than consuming
+  candidates or caller-supplied context. Ollama receives only its authorized
+  output, while citations are derived from the same chunk identities. Provider
+  failures and malformed responses fail closed; plaintext context and secrets
+  are not logged or persisted by the generation provider.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, or cross-process security boundary. OpenABE, MinIO,
