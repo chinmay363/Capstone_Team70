@@ -77,6 +77,17 @@ response. Configure its separate budget with
 `HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS`. These are research parameters,
 not GDPR-mandated values; do not use the embedding budget for output releases.
 
+Protected composition additionally requires an injected
+`DocumentIngestionService` for `runtime.continual_learning`. Call
+`runtime.continual_learning.ingest(request_id, document, requested_by,
+credential)` (or `retry` with the same request ID) rather than writing MinIO,
+policies, FAISS, or KMA records independently. Its non-content recovery files
+are `<HP_RAG_STORAGE_ROOT>/continual/versions.json` and
+`<HP_RAG_STORAGE_ROOT>/continual/operations.json`; keep both on restricted
+storage with the deletion journal and audit log. A process-restart recovery
+must supply the same document/version through this boundary; do not manually
+open an `updating` version.
+
 The optional local audit-read service is intended for an authenticated,
 policy-assigned audit resource. It reuses IAM and PEP and records each read;
 do not expose the audit JSONL file directly through a web server or debugging

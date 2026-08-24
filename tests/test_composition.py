@@ -11,6 +11,7 @@ from hp_rag.embeddings import OllamaEmbeddingProvider
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.generation import GenerationService
 from hp_rag.identity import InMemoryUserRepository
+from hp_rag.ingestion import ChunkingConfiguration, DocumentIngestionService, TextChunker
 from hp_rag.kma import InMemoryProtectedKeyRepository
 from hp_rag.policy import InMemoryPolicyRepository, PolicyEnforcementPoint
 from hp_rag.encryption import EncryptedChunkStorageService
@@ -18,6 +19,12 @@ from hp_rag.encryption import EncryptedChunkStorageService
 
 class FakeMinio:
     pass
+
+
+def protected_ingestion() -> DocumentIngestionService:
+    # Factory composition does not execute ingestion; Phase 18 tests exercise
+    # the concrete classification/policy pipeline independently.
+    return DocumentIngestionService(TextChunker(ChunkingConfiguration(1)), object(), object())  # type: ignore[arg-type]
 
 
 def protected_settings(tmp_path):
@@ -63,6 +70,7 @@ def test_factory_requires_real_provider_configuration(tmp_path) -> None:
         InMemoryProtectedKeyRepository(),
         FakeMinio(),
         InMemoryPolicyRepository(),
+        protected_ingestion(),
     )
     assert isinstance(runtime.pep, PolicyEnforcementPoint)
     assert isinstance(runtime.storage, EncryptedChunkStorageService)

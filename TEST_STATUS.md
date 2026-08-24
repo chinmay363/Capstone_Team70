@@ -7,7 +7,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows result: **108 passed, 8 skipped**.
+Windows result: **113 passed, 8 skipped**.
 
 - Unit/component coverage: domain/configuration, IAM, PIP/PDP/PEP, KMA,
   classification, dataset adaptation, ingestion, encrypted storage, OpenDP,
@@ -43,6 +43,12 @@ Windows result: **108 passed, 8 skipped**.
   durable retry after a simulated storage failure, audit/plaintext exclusion,
   and MinIO repository metadata/deletion behavior. Focused affected-path
   result: **48 passed**.
+- Phase 18 continual-learning coverage: protected addition through the
+  existing chunk/classify/policy/encrypt/embed/DP/FAISS path; version-scoped
+  supersession; predecessor key destruction and derivative cleanup; context
+  exclusion during a failed partial update; request-ID retry; deletion followed
+  by protected reingestion; and privacy-minimized lifecycle audit evidence.
+  Focused and affected-path result: **47 passed**.
 - OpenABE host-dispatch tests verify Windows → `wsl.exe` and Linux/WSL → native
   `bash`. The real Ubuntu/WSL OpenABE suite passed: **5 passed** with
   `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.
@@ -68,6 +74,14 @@ Windows result: **108 passed, 8 skipped**.
 - Phase 17 reran the live Windows MinIO test after adding encrypted-record
   metadata enumeration and deletion assertions: **1 passed**. The unique
   object was removed, and a second delete safely reported absence.
+- Phase 18 reran the real Windows-host Ollama embedding smoke with the
+  documented installed `llama3.2:1b` model: **1 passed** and `/api/embed`
+  returned a valid 2048-dimensional vector. Two initial cold/variable-latency
+  attempts exceeded the provider's 30-second fail-closed timeout; a subsequent
+  bounded diagnostic call and the exact project smoke test passed without
+  changing the configured model or provider implementation. MinIO/OpenABE
+  storage code was unchanged in Phase 18, so their prior live verification
+  remains the applicable external evidence.
 - Skips in the Windows run: five OpenABE tests lack the configured WSL root;
   real Ollama embedding/generation and MinIO tests require explicit opt-in
   provider configuration.

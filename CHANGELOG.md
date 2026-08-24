@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-08-24 — Phase 18 continual learning
+
+- Added the fail-closed `ContinualLearningService` for protected corpus/index
+  additions and document-version replacements. It reuses existing ingestion,
+  IAM/PEP, KMA/encrypted storage, embedding/OpenDP, FAISS, policy, deletion,
+  and audit boundaries; it does not implement or claim LLM fine-tuning.
+- Added version-scoped chunk identities plus durable non-content version and
+  operation journals. Pending/stale versions are excluded by context
+  reconstruction, and predecessor DEKs are revoked/destroyed before a
+  replacement becomes eligible for retrieval/generation.
+- Added Phase 18 unit/security/integration coverage for protected addition,
+  supersession, failed-update context blocking and retry, deletion/reingestion,
+  and audit privacy. Focused affected-path tests: **47 passed**; full Windows
+  regression: **113 passed, 8 gated external-provider skips**. The relevant
+  real Windows-host Ollama embedding smoke passed: **1 passed**.
+- The Enron baseline was not changed; no baseline metric rerun was required.
+
 ## 2026-08-24 — Phase 17 deletion and verifiable unlearning
 
 - Added IAM/PEP-authorized, retryable document deletion across encrypted

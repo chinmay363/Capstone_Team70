@@ -16,6 +16,24 @@ plaintext chunk -> Ollama embedding -> OpenDP -> attested protected embedding
     -> structured audit evidence + separate non-content operational aggregates
 ```
 
+## Continual learning and version replacement
+
+`runtime.continual_learning.ingest(request_id, document, requested_by,
+credential)` is the protected corpus/index evolution path, not an LLM training
+interface. It reuses trusted ingestion preparation and all existing protected
+storage/index boundaries. Chunk IDs include the document version so a staged
+replacement cannot collide with an existing encrypted record or FAISS entry.
+
+A durable non-content version gate moves a document to `updating` before any
+new representation is eligible. `ContextReconstructionService` consults that
+gate before PEP/KMA, so candidates from pending, stale, or superseded versions
+cannot produce plaintext context. Once the new encrypted + DP-indexed version
+is staged, predecessor DEKs are revoked, predecessor FAISS/ciphertext/policy
+derivatives are removed, and the DEKs are destroyed. Only then is the new
+version activated. A failure leaves the gate closed and the request ID safely
+retryable. Completed deletion holds are released only after this full protected
+reingestion succeeds.
+
 The `AuthorizationGrant` is issued only after PEP enforcement and is HMAC
 verified, resource-bound, policy-bound, and short-lived. KMA rejects raw
 `PolicyDecision` values. OpenABE attributes are derived from the signed grant,

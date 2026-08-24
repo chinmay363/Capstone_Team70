@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 17 — deletion and verifiable unlearning
-Current Status: Phases 7–17 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
+Current Phase: 18 — continual learning
+Current Status: Phases 7–18 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review the Phase 17 checkpoint. Phase 18 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 18 checkpoint. Phase 19 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -205,10 +205,36 @@ Status: IMPLEMENTED.
   work remains `deleting`, emits a structured failure audit event, and retries
   idempotently from durable operation state.
 
+### Phase 18 — continual learning
+
+Status: IMPLEMENTED.
+
+- `ContinualLearningService` is the single protected corpus/index evolution
+  boundary. It reuses document normalization/chunking/classification/policy
+  assignment, IAM authentication, PIP/PDP/PEP authorization, KMA-backed
+  encryption, embedding, OpenDP protection, attested FAISS insertion, and
+  the existing audit service. It does not perform LLM fine-tuning or claim
+  model-weight continual learning.
+- Chunk identities are version-scoped. Before an addition or update mutates
+  representations, a durable non-content version gate is put in `updating`.
+  Context reconstruction refuses every candidate for that document until the
+  new version is fully encrypted, DP-protected, indexed, and activated.
+- On replacement the predecessor key is revoked before its FAISS entry,
+  ciphertext/metadata, and unreferenced policy are removed, then the wrapped
+  DEK is destroyed. Only then is the new version eligible for authorized
+  context. A partial operation therefore fails closed and may be retried with
+  the same request ID; it cannot expose old or staged content.
+- Version and operation journals contain only identifiers, policy/key
+  references, version numbers, lifecycle state, and error type—never chunks,
+  embeddings, DEKs, or source content. A completed reingestion can explicitly
+  release the prior completed-deletion hold; the old deletion request itself
+  can no longer be replayed against the reingested document.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **108 passed, 8 skipped**.
+  **113 passed, 8 skipped**.
+- Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
   **1 passed**.
@@ -218,6 +244,10 @@ Status: IMPLEMENTED.
   with the existing `llama3.2:1b` model.
 - Windows real MinIO integration: `tests/test_minio_integration.py`: 1 passed.
 - Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
+- Phase 18 relevant provider verification: the real Windows-host Ollama
+  embedding smoke passed again with `llama3.2:1b` (**1 passed**, 2048
+  dimensions). Existing OpenABE/MinIO storage providers were unchanged and
+  retain their Phase 7/17 live verification.
 - Phase 13–15 context, generation, PPRG, and output-privacy tests: 24 passed,
   1 opt-in external-provider skip.
 - Ubuntu/WSL OpenABE suite: 5 passed.
@@ -231,12 +261,13 @@ Status: IMPLEMENTED.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- There is no HTTP API or frontend phase. The implemented deletion workflow
-  removes protected-runtime document derivatives, but cannot claim model-weight
-  machine unlearning because the runtime has no continual-learning or training
-  buffer. Output DP is
+- There is no HTTP API or frontend phase. Continual learning evolves protected
+  corpus/index representations, not Ollama model weights; it cannot claim
+  model-weight machine unlearning. The file-backed FAISS implementation is
+  in-process, so recovery after a process restart requires an explicit safe
+  protected reindex while the version gate remains closed. Output DP is
   limited to the documented randomized release/abstain decision and cannot
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 17 is complete. Phase 18 has not been started and remains out of scope.
+Phase 18 is complete. Phase 19 has not been started and remains out of scope.

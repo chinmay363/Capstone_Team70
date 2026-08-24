@@ -442,12 +442,14 @@ class EncryptedChunkStorageService:
         chunk: DocumentChunk,
         authorization: AuthorizationGrant,
     ) -> EncryptedChunkRecord:
+        key_id: str | None = None
         try:
             if not chunk.access_policy_id:
                 raise EncryptionError("Chunk policy assignment is required before encryption.")
             if self._abe_provider is not None and self._cpabe_translator is None:
                 raise EncryptionError("A CP-ABE policy translator is required when an ABE provider is configured.")
             key = self._kma.create_chunk_key(chunk, chunk.access_policy_id)
+            key_id = key.metadata.key_id
             dek = self._kma.release_key(key.metadata.key_id, authorization)
             metadata = ProtectedChunkMetadata.from_chunk(
                 chunk,
@@ -468,6 +470,15 @@ class EncryptedChunkStorageService:
             )
             self._repository.create(record)
         except Exception as exc:
+            # A repository/ABE failure must not leave a usable orphan DEK.
+            # This cleanup contains no plaintext or key material and is safe
+            # to repeat if the KMA operation itself partially succeeded.
+            if key_id is not None:
+                try:
+                    self._kma.revoke_key(key_id, "ingestion_failure")
+                    self._kma.destroy_key(key_id, "ingestion_failure")
+                except Exception:
+                    pass
             self._record("DOCUMENT_INGESTED", "failure", actor_id=getattr(authorization, "subject_id", None), resource_id=chunk.chunk_id, error_type=type(exc).__name__)
             raise
         self._record("DOCUMENT_INGESTED", "success", resource_id=chunk.chunk_id, metadata={"dataset": chunk.dataset, "policy_id": chunk.access_policy_id, "version": chunk.version})

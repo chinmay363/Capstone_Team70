@@ -40,7 +40,11 @@ class TextChunker:
                 DocumentChunk(
                     dataset=document.dataset,
                     document_id=document.document_id,
-                    chunk_id=f"{document.document_id}:chunk:{index}",
+                    # Version-scoping prevents an updated document from
+                    # overwriting (or being confused with) an earlier
+                    # encrypted/indexed representation before supersession is
+                    # complete.
+                    chunk_id=f"{document.document_id}:v{document.version}:chunk:{index}",
                     chunk_index=index,
                     content=content,
                     version=document.version,

@@ -60,6 +60,8 @@ class DeletionService:
             self._record("DOCUMENT_DELETION_REQUESTED", "success", request, user.user_id, authorized_count=len(targets))
         else:
             self._validate_existing_operation(operation, request, user.user_id)
+        if operation.status == "reingested":
+            raise DeletionVerificationError("This deletion request was superseded by protected reingestion.")
         if operation.status == "deleted":
             verification = self.verify(request.request_id)
             if not verification.verified:

@@ -51,6 +51,10 @@ class DeletionOperationRepository:
     def document_is_unavailable(self, dataset: str, document_id: str) -> bool:
         raise NotImplementedError
 
+    def release_for_reingestion(self, dataset: str, document_id: str) -> None:
+        """Close completed deletion holds after a fully protected reingestion."""
+        raise NotImplementedError
+
 
 class InMemoryDeletionOperationRepository(DeletionOperationRepository):
     def __init__(self) -> None:
@@ -73,6 +77,12 @@ class InMemoryDeletionOperationRepository(DeletionOperationRepository):
                 and operation.status in {"deleting", "deleted"}
                 for operation in self._operations.values()
             )
+
+    def release_for_reingestion(self, dataset: str, document_id: str) -> None:
+        with self._lock:
+            for request_id, operation in tuple(self._operations.items()):
+                if operation.dataset == dataset and operation.document_id == document_id and operation.status == "deleted":
+                    self._operations[request_id] = replace(operation, status="reingested", last_error_type=None)
 
 
 class FileDeletionOperationRepository(DeletionOperationRepository):
@@ -100,6 +110,17 @@ class FileDeletionOperationRepository(DeletionOperationRepository):
                 and operation.status in {"deleting", "deleted"}
                 for operation in self._read().values()
             )
+
+    def release_for_reingestion(self, dataset: str, document_id: str) -> None:
+        with self._lock:
+            operations = self._read()
+            changed = False
+            for request_id, operation in tuple(operations.items()):
+                if operation.dataset == dataset and operation.document_id == document_id and operation.status == "deleted":
+                    operations[request_id] = replace(operation, status="reingested", last_error_type=None)
+                    changed = True
+            if changed:
+                self._write(operations)
 
     def _read(self) -> dict[str, DeletionOperation]:
         if not self._path.exists():

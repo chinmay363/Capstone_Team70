@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from hp_rag.config.settings import Settings
 from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepository, MonitoringService, ObservabilityService
 from hp_rag.deletion import DeletionService, FileDeletionOperationRepository
+from hp_rag.continual import ContinualLearningService, FileContinualOperationRepository, FileDocumentVersionRepository
 from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
@@ -13,6 +14,7 @@ from hp_rag.exceptions import ConfigurationError
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
+from hp_rag.ingestion import DocumentIngestionService
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
 from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, PolicyRepository, RuleBasedPolicyEngine
 from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
@@ -49,6 +51,7 @@ class ProtectedRuntime:
     response_privacy: ResponsePrivacyService
     generation: GenerationService
     deletion: DeletionService
+    continual_learning: ContinualLearningService
     observability: ObservabilityService
 
 
@@ -63,6 +66,7 @@ class ProtectedRuntimeFactory:
         protected_keys: ProtectedKeyRepository,
         minio_client: object | None = None,
         policies: PolicyRepository | None = None,
+        ingestion: DocumentIngestionService | None = None,
     ) -> ProtectedRuntime:
         if not settings.protected_mode:
             raise ConfigurationError("Protected runtime composition requires HP_RAG_PROTECTED_MODE=true.")
@@ -80,6 +84,8 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires an injected audit pseudonymization key.")
         if policies is None:
             raise ConfigurationError("Protected runtime requires an injected assigned-policy repository.")
+        if not isinstance(ingestion, DocumentIngestionService):
+            raise ConfigurationError("Protected runtime requires an injected protected ingestion service.")
         audit = AuditService(AuditIntegrityService(FileAuditRepository(settings.audit_log_path)), secrets.audit_pseudonymization_key)
         observability = ObservabilityService(audit, MonitoringService())
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
@@ -147,7 +153,9 @@ class ProtectedRuntimeFactory:
             observability,
         )
         deletion_operations = FileDeletionOperationRepository(settings.storage_root / "deletion" / "operations.json")
-        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies, observability, deletion_operations)
+        versions = FileDocumentVersionRepository(settings.storage_root / "continual" / "versions.json")
+        continual_operations = FileContinualOperationRepository(settings.storage_root / "continual" / "operations.json")
+        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies, observability, deletion_operations, versions)
         response_privacy = ResponsePrivacyService(
             OpenDPOutputPrivacyProvider(),
             PrivacyBudgetManager((
@@ -181,7 +189,12 @@ class ProtectedRuntimeFactory:
             deletion_operations,
             observability,
         )
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, deletion, observability)
+        continual_learning = ContinualLearningService(
+            iam, ingestion, pep, policies, storage, embeddings, privacy, index, kma,
+            versions, continual_operations, deletion_operations, observability,
+            secrets.audit_pseudonymization_key,
+        )
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

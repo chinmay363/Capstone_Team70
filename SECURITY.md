@@ -45,6 +45,11 @@ unencrypted local storage.
   A failed deletion remains retryable but fail-closed: any ciphertext left by
   an interrupted operation has a revoked key. Deletion verification and audit
   records contain only pseudonymous/non-content correlation data.
+- Continual additions and replacements enter the same IAM → PEP → KMA →
+  encrypted-storage → DP → FAISS pipeline. A version gate denies every
+  candidate for a document while it is updating; predecessor keys are revoked
+  and destroyed before the replacement becomes context-eligible. Lifecycle
+  journals and audit events exclude plaintext, vectors, DEKs, and secrets.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, cross-process security boundary, or immutable audit

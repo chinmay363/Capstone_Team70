@@ -16,6 +16,10 @@ class PolicyRepository(ABC):
         """Return the assigned policy, or ``None`` when it is unavailable."""
 
     @abstractmethod
+    def create(self, policy: Policy) -> None:
+        """Persist a newly assigned policy before protected ingestion."""
+
+    @abstractmethod
     def delete(self, policy_id: str) -> bool:
         """Remove an unreferenced assigned policy and report whether it existed."""
 

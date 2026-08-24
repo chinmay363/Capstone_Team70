@@ -25,6 +25,14 @@ Future HTTP routes must authenticate through IAM and use the composed PEP
 authorization path; routes must never construct `PolicyDecision` values for
 KMA or storage directly.
 
+The protected continual-learning handoff is
+`runtime.continual_learning.ingest(request_id, document, requested_by,
+credential)` with `retry(...)` using the same request ID. It evolves corpus and
+index representations only after the existing protected ingestion stages
+complete; it is not an LLM fine-tuning endpoint. While a document version is
+pending, retrieval/context reconstruction denies it. A future route must not
+write encrypted records, policies, or FAISS entries directly.
+
 The protected deletion handoff is
 `runtime.deletion.delete(deletion_request, credential)`, with idempotent
 `retry(...)` and `verify(request_id)` operations. It authenticates the

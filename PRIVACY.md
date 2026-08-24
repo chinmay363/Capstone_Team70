@@ -41,5 +41,12 @@ records, DP-protected FAISS values, associated metadata, and unreferenced
 policies, then uses per-chunk KMA key destruction for cryptographic erasure.
 The deletion journal deliberately excludes the request reason and plaintext;
 audit evidence is similarly minimized. This is not a claim to erase facts from
-Ollama model weights: this runtime has no model training, continual-learning
-buffer, or persistent response cache to unlearn.
+Ollama model weights: this runtime has no model training or persistent response
+cache to unlearn.
+
+Phase 18 continual learning means protected corpus/index evolution only. New
+or replacement documents still pass classification, per-chunk policy/ABE
+encryption, transient embedding, DP protection, and FAISS attestation. The
+version/operation journals and audit events retain non-content identifiers and
+state only; an `updating` version is denied before any context decrypt. This is
+not model fine-tuning or a claim of model-weight unlearning.

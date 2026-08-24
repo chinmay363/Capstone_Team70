@@ -12,10 +12,13 @@
   all model inference/hallucination risks. Query DP is not implemented.
 - CKKS performance and approximation error have not been measured on realistic
   embeddings or candidate sets.
-- Continual learning, HTTP APIs, and frontend are not implemented. Phase 17
-  removes protected document representations and destroys their per-chunk key
-  material, but cannot claim source-dataset deletion, immutable audit storage,
-  or model-weight/mathematical unlearning. PPRG detects structured PII/secrets and extraction patterns but
+- Continual learning is protected corpus/index evolution, not LLM fine-tuning.
+  The FAISS implementation is in-process; after an unexpected process restart,
+  a pending operation remains fail-closed and requires an explicit protected
+  retry/reindex. Phase 17 removes protected document representations and
+  destroys their per-chunk key material, but cannot claim source-dataset
+  deletion, immutable audit storage, or model-weight/mathematical unlearning.
+  PPRG detects structured PII/secrets and extraction patterns but
   cannot guarantee recognition of every sensitive disclosure. The injected
   in-memory policy
   repository is suitable only for tests/local demonstrations; a production
