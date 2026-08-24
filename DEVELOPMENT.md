@@ -55,3 +55,11 @@ CP-ABE service. The current Windows/Python 3.12 environment has no installed
 `charm`, `openabe`, `pyopenabe`, or `abe` module, and the package index did
 not provide `charm-crypto`. Do not replace this requirement with a no-op or
 KMA-only wrapper.
+
+Charm-Crypto v0.63 was then evaluated from official source. Its Windows build
+failed during metadata generation with `WinError 2` while updating
+`charm/config.py`; the host also lacks `make`, `flex`, `bison`, and detectable
+PBC/GMP/OpenSSL development packages. WSL2 is currently inaccessible with
+`Wsl/EnumerateDistros/Service/E_ACCESS_DENIED`. Once service access is
+restored, install Ubuntu and build OpenABE with its documented dependencies;
+OpenABE provides CP-ABE operations and remains the next real-provider option.

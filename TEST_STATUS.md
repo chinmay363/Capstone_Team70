@@ -17,10 +17,12 @@
   independently assigned per-chunk policies)
 - Encrypted storage tests: 4 passed on 2026-08-24 (no plaintext record,
   PDP-gated decryption, authenticated tamper failure, and file persistence)
+- CP-ABE provider verification: blocked; Charm-Crypto v0.63 build failed
+  before import/testing and WSL2/OpenABE access is unavailable
 - Retrieval tests: legacy baseline has no project-level test suite
 - Deletion tests: not implemented
 - Frontend tests: frontend not implemented
 
 Last run: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest` on 2026-08-24
-— 39 passed in 6.03 seconds. `python -m compileall -q hp_rag tests` and
+— 39 passed in 0.30 seconds. `python -m compileall -q hp_rag tests` and
 `python -m hp_rag` also passed.

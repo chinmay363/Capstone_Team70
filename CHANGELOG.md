@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-08-24 — Phase 7 Charm-Crypto evaluation
+
+- Evaluated Charm-Crypto v0.63 official source after package-index variants
+  were unavailable. Windows metadata generation failed before native modules
+  could build.
+- Confirmed missing native development tooling and WSL2 service denial.
+- Retained OpenABE on WSL2/Ubuntu as the next provider investigation; no
+  provider switch, mock, or CP-ABE completion claim was made.
+
 ## 2026-08-24 — Phase 7 partial AES-GCM encrypted storage
 
 - Added per-chunk AES-GCM encrypted storage with KMA-gated unique DEKs,

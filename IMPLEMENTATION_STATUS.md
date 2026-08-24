@@ -4,8 +4,9 @@ Current Phase: 7
 Current Status: Blocked — Phase 7 CP-ABE provider unavailable
 Last Updated: 2026-08-24
 Last Verified: Phase 7 partial implementation, 2026-08-24
-Next Task: Provision a supported, real CP-ABE Python binding or service, then
-integrate it as the DEK-protection provider and complete Phase 7.
+Next Task: Provision WSL2/Ubuntu access with OpenABE, or another supported
+real CP-ABE provider, then integrate it as the DEK-protection provider and
+complete Phase 7.
 
 ## Current system status
 
@@ -137,16 +138,24 @@ baseline. The full Phase 7 CP-ABE requirement is blocked.
   PDP-decision-gated.
 - Tests: `tests/test_encrypted_storage.py` has 4 checks. Project suite: 39
   passed with third-party pytest plugin autoload disabled.
-- Blocker: no installed `charm`, `openabe`, `pyopenabe`, or `abe` module was
-  found. `python -m pip index versions charm-crypto` returned no matching
-  distribution for the current environment. No plaintext, no-op, or
+- Blocker: Charm-Crypto was evaluated from official source tag `v0.63` after
+  both `charm-crypto` and `charm-crypto-framework` were unavailable from the
+  configured package index. `pip install --no-build-isolation` failed during
+  metadata generation on Windows with `WinError 2` while `setup.py` attempted
+  to rename `charm/config.py`. The system also lacks `make`, `flex`, `bison`,
+  and PBC/GMP/OpenSSL development packages. No plaintext, no-op, or
   root-key-wrapping substitute is represented as CP-ABE.
+- WSL/OpenABE investigation: `wsl.exe --status` and `wsl.exe --list --verbose`
+  both fail with `Wsl/EnumerateDistros/Service/E_ACCESS_DENIED`. Upstream
+  OpenABE documents CP-ABE support, so WSL2/Ubuntu plus OpenABE remains the
+  next viable real-provider path once WSL service access is restored.
 - Security limitation: The current KMA root-key wrapping plus AES-GCM storage
   is not CP-ABE and must not be described as complete ABE envelope encryption.
-- Next action: Obtain a maintained, supported CP-ABE provider compatible with
-  Python 3.12/Windows or expose an approved external CP-ABE service through a
-  provider interface; then add authorization/decryption tests and complete
-  this phase before advancing.
+- Next action: Restore WSL2 service access, install an Ubuntu distribution,
+  build OpenABE with its documented dependencies, and expose its CP-ABE
+  operations through the existing provider boundary. Alternatively, supply a
+  supported CP-ABE service. Then add authorization/decryption tests and
+  complete this phase before advancing.
 
 ## Later phases
 
@@ -157,9 +166,10 @@ research evaluation.
 
 ## Current blockers
 
-Phase 7 is blocked by the absence of a compatible CP-ABE dependency or service.
-The repository has verified the locally available package namespace and the
-package index for `charm-crypto`; neither supplies a usable provider.
+Phase 7 is blocked by the absence of a usable CP-ABE provider. Charm-Crypto
+v0.63 source installation fails on Windows, required native dependencies are
+absent, and WSL2 service access is denied. OpenABE on Ubuntu is documented as
+the next provider option but cannot be installed until WSL2 access is restored.
 
 ## Known bugs
 

@@ -95,3 +95,23 @@
   absent. Policy enforcement remains an application/KMA boundary.
 - Research implications: No ABE performance, security, or ablation claim can
   be made until a real provider is integrated.
+
+## AD-007 — CP-ABE provider evaluation remains reversible
+
+- Date: 2026-08-24
+- Status: no provider selected; Phase 7 blocked
+- Context: OpenABE was the original planned CP-ABE provider. Charm-Crypto was
+  evaluated as a Python-native alternative because the project backend is
+  Python.
+- Decision: Do not switch providers. Charm-Crypto v0.63 source installation
+  fails during Windows package metadata generation and required native
+  dependencies are unavailable. Retain OpenABE on WSL2/Ubuntu as the next
+  investigated option once WSL service access is restored.
+- Reason: A provider change requires successful setup, CP-ABE key generation,
+  authorized recovery, unauthorized failure, and envelope integration—not
+  merely an advertised feature list.
+- Security implications: CP-ABE semantics and the envelope-encryption
+  architecture remain required; no fallback is accepted. The provider remains
+  replaceable behind the encryption/provider boundary.
+- Research implications: No OpenABE-versus-Charm result is reported. A future
+  evaluation may compare providers only after both are actually operational.

@@ -16,3 +16,11 @@ and compare protections incrementally without rewriting the benchmark first.
   full corpus.
 - Verify deletion across encrypted storage, vectors, HE references, caches,
   and continual-learning buffers.
+
+## Phase 7 provider evaluation — 2026-08-24
+
+Charm-Crypto v0.63 was evaluated from its official source after package-index
+variants were unavailable. The Windows build failed during metadata generation
+before its native components could build. The host has no detectable PBC, GMP,
+or OpenSSL development packages, and WSL2 access is denied. The next provider
+evaluation is OpenABE CP-ABE under Ubuntu once WSL2 service access is restored.

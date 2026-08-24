@@ -15,6 +15,9 @@
   key-custody system.
 - CP-ABE is unavailable in this environment; KMA root-key wrapping is not a
   substitute for ciphertext-policy ABE.
+- Charm-Crypto v0.63 cannot currently build on this host, and WSL2 service
+  access is denied. OpenABE under Ubuntu requires an external environment
+  change before it can be evaluated or integrated.
 - No deletion, audit chain, frontend, or continual-learning implementation is
   active.
 - Dataset licensing, governance, retention, and legal compliance require

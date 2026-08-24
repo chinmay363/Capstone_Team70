@@ -19,6 +19,10 @@ prepared chunk is now encrypted with AES-GCM under a unique KMA-managed DEK;
 only ciphertext and non-content authorization metadata enter the encrypted
 chunk repository. CP-ABE protection of each DEK is blocked by a missing
 compatible provider, so the full envelope-encryption layer remains incomplete.
+Charm-Crypto v0.63 could not complete metadata generation on the current
+Windows environment; WSL2 service access is also denied. The original OpenABE
+option remains the next provider path under Ubuntu rather than a completed
+provider switch.
 Differential privacy, FAISS, CKKS/HE, generation, monitoring, audit,
 deletion, continual learning, HTTP API, and frontend implementation remain
 pending.

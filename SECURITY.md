@@ -52,6 +52,12 @@ POSIX-style owner-only file permissions, but Windows ACL enforcement remains a
 deployment responsibility. CP-ABE DEK protection is not implemented. The
 current root-key wrapping is not an ABE substitute.
 
+Charm-Crypto was evaluated from the official `v0.63` source tag but failed in
+Windows metadata generation before it could build native components. The
+current host also lacks its native PBC/GMP/OpenSSL development dependencies.
+WSL2 service access is denied, preventing the planned Ubuntu/OpenABE path. No
+provider selection or cryptographic security claim has changed as a result.
+
 Plaintext is currently permitted only in the local, trusted in-memory
 preparation path. It is normalized, chunked, classified, and policy-assigned
 before any planned persistent representation. This is not a substitute for
