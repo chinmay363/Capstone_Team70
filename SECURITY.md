@@ -13,6 +13,8 @@ CP-ABE protects the DEK envelope when the WSL provider is configured. TLS
 enforcement and tamper-evident audit implementation are not active. Ollama
 embedding is implemented only as a trusted offline plaintext operation; raw
 vectors are not persistently stored before DP protection.
+Query-protection audit metadata contains only an opaque keyed query reference,
+never the raw query text.
 
 ## Threat model
 

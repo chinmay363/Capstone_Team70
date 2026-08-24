@@ -29,6 +29,8 @@
   unimplemented query/output methods)
 - Protected FAISS tests: 3 passed on 2026-08-24 (DP-only insertion, top-k,
   dimension/lifecycle rejection, update/delete filtering, and metadata limits)
+- Query protection tests: 4 passed on 2026-08-24 (keyed references, no raw
+  query metadata, separate budget exhaustion, candidate handoff, and audit minimization)
 - Retrieval tests: legacy baseline has no project-level test suite
 - Deletion tests: not implemented
 - Frontend tests: frontend not implemented

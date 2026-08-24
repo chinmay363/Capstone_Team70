@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-08-24 — Phase 11 query protection
+
+- Added keyed opaque query references, separate query-budget gating,
+  candidate-only FAISS handoff, and minimized audit-event metadata.
+
 ## 2026-08-24 — Phase 10 protected FAISS index
 
 - Added a separate FAISS index for Phase 9 DP-protected embeddings only.

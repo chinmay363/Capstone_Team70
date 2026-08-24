@@ -49,6 +49,12 @@ and output. Epsilon values in `.env.example` are development defaults for
 configuration validation only; they are not GDPR requirements and no DP
 mechanism consumes them yet.
 
+Phase 11 retains raw query text only transiently. It derives a keyed HMAC
+reference for correlation, hands a transient encoded vector to FAISS, and
+creates audit metadata containing the reference rather than query content.
+The reference is not query encryption or semantic confidentiality. A separate
+query budget gate fails closed when configured and unavailable or exhausted.
+
 ## Data minimization and limits
 
 The domain model records source identity needed for access and deletion.

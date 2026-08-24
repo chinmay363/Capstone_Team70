@@ -1,10 +1,10 @@
 # Implementation Status
 
-Current Phase: 11
-Current Status: In progress — Phase 10 complete; query protection next
+Current Phase: 12
+Current Status: In progress — Phase 11 complete; CKKS/HE next
 Last Updated: 2026-08-24
-Last Verified: Phase 10 protected FAISS indexing, 2026-08-24
-Next Task: Define and implement query-protection boundaries.
+Last Verified: Phase 11 query protection, 2026-08-24
+Next Task: Evaluate a real CKKS/HE provider for candidate refinement.
 
 ## Current system status
 
@@ -215,6 +215,20 @@ research evaluation.
   and sensitive-material separation. Project suite: 56 passed.
 
 ## Current blockers
+
+## Phase 11 — Query protection
+
+- Status: Complete.
+- Started work: `QueryProtectionService` creates keyed HMAC-SHA-256 query
+  references and `ProtectedQuery` metadata without retaining raw query text.
+  An optional, separately named `query:<dataset>` budget gate fails closed
+  when unavailable or exhausted. The reference supports correlation and audit,
+  not semantic query confidentiality or query encryption.
+- Completed work: Candidate handoff accepts only a transient query vector and
+  returns FAISS candidate references; minimized audit events contain only the
+  opaque keyed reference and request metadata. HMAC references are correlation
+  identifiers, not encryption or semantic confidentiality.
+- Tests: `tests/test_query_protection.py` has 4 checks. Project suite: 60 passed.
 
 No active implementation blocker is recorded. OpenABE deployment requires WSL
 Ubuntu and its native build dependencies; an unavailable provider fails closed
