@@ -50,3 +50,4 @@ docker run --rm --name hp-rag-minio-integration -p 127.0.0.1:9000:9000 -p 127.0.
 ```
 
 Use a dedicated test bucket and validate against a real server before deployment.
+The opt-in test passed against the local Windows MinIO container on 2026-08-24.

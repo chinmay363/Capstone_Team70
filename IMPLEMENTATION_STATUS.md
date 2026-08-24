@@ -1,9 +1,9 @@
 # Implementation Status
 
 Current Phase: 7–12 remediation
-Current Status: Phase 7 is blocked on a live MinIO server; Phase 8 is implemented and real-provider verified. Phases 9–12 are remediated and verified by local integration tests.
+Current Status: Phases 7–12 are implemented and verified; Phases 7 and 8 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Start the installed Docker service with Windows administrator permission, run the live MinIO test, and review the resulting checkpoint before Phase 13 is considered.
+Next Task: Review this Phase 7 verification checkpoint. Phase 13 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -17,7 +17,7 @@ reporting it ready without those controls.
 
 ### Phase 7 — ABE, AES-GCM, and encrypted storage
 
-Status: BLOCKED — OpenABE is verified; live MinIO validation is blocked by the local Docker service.
+Status: IMPLEMENTED — OpenABE and the live MinIO encrypted-record repository are verified.
 
 - AES-GCM uses one random 256-bit DEK per chunk. KMA accepts only a short-lived,
   signed PEP authorization capability, never a caller-created `PolicyDecision`.
@@ -34,10 +34,9 @@ Status: BLOCKED — OpenABE is verified; live MinIO validation is blocked by the
   and reads a real object, verifies opaque CP-ABE DEK preservation plus
   lifecycle/version metadata, and inspects the object to reject plaintext
   content, a plaintext DEK, ABE root material, and KMA root material.
-- Current blocker: Docker Desktop is installed but `com.docker.service` is
-  stopped. Windows denied starting that service for the current user, and no
-  standalone MinIO server is installed or running. No in-memory substitution
-  was used.
+- Real MinIO verification passed against the Windows local `hp-rag-minio`
+  container: **1 passed**. The test used environment configuration and a
+  dedicated test bucket, then removed its unique test object.
 
 ### Phase 8 — Ollama embeddings
 
@@ -97,6 +96,7 @@ Status: IMPLEMENTED.
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
   70 passed, 7 skipped.
+- Windows real MinIO integration: `tests/test_minio_integration.py`: 1 passed.
 - Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
 - Ubuntu/WSL OpenABE suite: 5 passed.
 - `python -m compileall -q hp_rag tests`: passed.
@@ -106,13 +106,10 @@ Status: IMPLEMENTED.
 
 ## Known limitations
 
-- Live MinIO verification is blocked only by the stopped Docker Windows
-  service and unavailable standalone MinIO executable described above.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
 - There is no HTTP API, generation, audit-chain, deletion, or frontend phase.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 13 must not start until the Phase 7 MinIO validation is performed and
-reviewed.
+Phase 13 has not been started and remains out of scope for this checkpoint.

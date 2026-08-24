@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-08-24 — Phase 7 live MinIO verification
+
+- Ran the opt-in `test_minio_integration.py` against the live local Windows
+  MinIO container: 1 passed.
+- Verified encrypted-record write/read round trips, ciphertext and metadata
+  preservation, opaque CP-ABE DEK preservation, and absence of plaintext
+  chunk/DEK and ABE/KMA root-secret sentinel data in the stored object.
+- Marked Phase 7 implemented and reran the standard Windows regression:
+  70 passed, 7 explicitly gated external-provider skips.
+
 ## 2026-08-24 — Phase 7/8 external-provider verification
 
 - Added opt-in real-MinIO integration coverage for encrypted-record round trips,

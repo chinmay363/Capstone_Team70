@@ -24,9 +24,7 @@ retrieval process; the HMAC query reference is correlation metadata only.
 
 ## Current limits
 
-Protected composition is implemented; real OpenABE/WSL and Windows-host Ollama
-verification passed. It cannot be declared deployed until the live MinIO test
-passes; that test is blocked because Docker's Windows service is stopped and
-the current user cannot start it. There is still no
+Protected composition is implemented; real OpenABE/WSL, Windows-host Ollama,
+and live Windows MinIO verification passed. There is still no
 HTTP API, context reconstruction, generation, audit chain, deletion workflow,
 or frontend.
