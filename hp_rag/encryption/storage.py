@@ -406,12 +406,32 @@ class EncryptedChunkStorageService:
         record = self._repository.get(chunk_id)
         if record.abe_protected_dek is not None:
             raise EncryptionError("CP-ABE-protected chunks require attribute-based decryption.")
-        dek = self._kma.release_key(record.metadata.encryption_key_id, authorization)
-        return self._decrypt_record(record, dek)
+        return self._decrypt_without_abe(record, authorization)
 
     def decrypt_with_attributes(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
         """Decrypt an ABE envelope using attributes bound to a PEP capability."""
         record = self._repository.get(chunk_id)
+        return self._decrypt_with_attributes(record, authorization)
+
+    def authorization_resource(self, chunk_id: str) -> DocumentChunk:
+        """Return only non-content metadata for PIP/PDP/PEP evaluation."""
+        return self._repository.get(chunk_id).metadata.restore("")
+
+    def decrypt_authorized(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
+        """Decrypt after a PEP grant, selecting the record's required envelope path."""
+        record = self._repository.get(chunk_id)
+        if record.abe_protected_dek is not None:
+            return self._decrypt_with_attributes(record, authorization)
+        if self._protected_mode:
+            raise EncryptionError("Protected HP-RAG records require a CP-ABE-protected DEK envelope.")
+        return self._decrypt_without_abe(record, authorization)
+
+    def _decrypt_without_abe(self, record: EncryptedChunkRecord, authorization: AuthorizationGrant) -> DocumentChunk:
+        dek = self._kma.release_key(record.metadata.encryption_key_id, authorization)
+        return self._decrypt_record(record, dek)
+
+    def _decrypt_with_attributes(self, record: EncryptedChunkRecord, authorization: AuthorizationGrant) -> DocumentChunk:
+        """Decrypt one record through CP-ABE attributes bound to a PEP capability."""
         if self._abe_provider is None or self._cpabe_translator is None or record.abe_protected_dek is None:
             raise EncryptionError("The requested chunk does not have an ABE-protected DEK envelope.")
         self._kma.authorize_key_access(record.metadata.encryption_key_id, authorization)

@@ -11,7 +11,7 @@ from hp_rag.embeddings import OllamaEmbeddingProvider
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.identity import InMemoryUserRepository
 from hp_rag.kma import InMemoryProtectedKeyRepository
-from hp_rag.policy import PolicyEnforcementPoint
+from hp_rag.policy import InMemoryPolicyRepository, PolicyEnforcementPoint
 from hp_rag.encryption import EncryptedChunkStorageService
 
 
@@ -54,10 +54,12 @@ def test_factory_requires_real_provider_configuration(tmp_path) -> None:
         InMemoryUserRepository(()),
         InMemoryProtectedKeyRepository(),
         FakeMinio(),
+        InMemoryPolicyRepository(),
     )
     assert isinstance(runtime.pep, PolicyEnforcementPoint)
     assert isinstance(runtime.storage, EncryptedChunkStorageService)
     assert isinstance(runtime.embeddings._provider, OllamaEmbeddingProvider)
+    assert runtime.context_reconstruction is not None
 
 
 def test_factory_rejects_unprotected_storage_selection(tmp_path) -> None:
@@ -65,6 +67,18 @@ def test_factory_rejects_unprotected_storage_selection(tmp_path) -> None:
     with pytest.raises(ConfigurationError):
         ProtectedRuntimeFactory.create(
             Settings.from_environment(source, repository_root=tmp_path),
+            secrets(),
+            InMemoryUserRepository(()),
+            InMemoryProtectedKeyRepository(),
+            FakeMinio(),
+            InMemoryPolicyRepository(),
+        )
+
+
+def test_factory_requires_assigned_policy_repository(tmp_path) -> None:
+    with pytest.raises(ConfigurationError):
+        ProtectedRuntimeFactory.create(
+            protected_settings(tmp_path),
             secrets(),
             InMemoryUserRepository(()),
             InMemoryProtectedKeyRepository(),

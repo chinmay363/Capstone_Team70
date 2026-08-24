@@ -31,6 +31,7 @@ $env:HP_RAG_MINIO_SECURE='false'
 $env:HP_RAG_MINIO_ACCESS_KEY='<development-access-key>'
 $env:HP_RAG_MINIO_SECRET_KEY='<development-secret-key>'
 python -m pytest -q tests/test_minio_integration.py
+python -m pytest -q tests/test_context_reconstruction.py
 ```
 
 When Python runs on the Windows host, the provider launches `wsl.exe -d Ubuntu`
@@ -51,3 +52,7 @@ docker run --rm --name hp-rag-minio-integration -p 127.0.0.1:9000:9000 -p 127.0.
 
 Use a dedicated test bucket and validate against a real server before deployment.
 The opt-in test passed against the local Windows MinIO container on 2026-08-24.
+
+Protected runtime composition also requires an injected `PolicyRepository`
+containing the policies assigned during ingestion. Context reconstruction fails
+closed when that repository is unavailable or a candidate policy is missing.

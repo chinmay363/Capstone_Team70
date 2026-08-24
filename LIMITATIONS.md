@@ -9,5 +9,7 @@
   query or output DP.
 - CKKS performance and approximation error have not been measured on realistic
   embeddings or candidate sets.
-- Deletion, audit-chain persistence, context reconstruction, generation,
-  output privacy, continual learning, APIs, and frontend are not implemented.
+- Audit-chain persistence, generation, output privacy, continual learning,
+  APIs, and frontend are not implemented. The injected in-memory policy
+  repository is suitable only for tests/local demonstrations; a production
+  deployment needs durable policy persistence and service identity.

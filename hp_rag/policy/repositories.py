@@ -1,0 +1,33 @@
+"""Trusted policy lookup for chunk-level authorization."""
+
+from __future__ import annotations
+
+from abc import ABC, abstractmethod
+
+from hp_rag.domain.models import Policy
+from hp_rag.exceptions import PolicyEvaluationError
+
+
+class PolicyRepository(ABC):
+    """Resolves an assigned policy independently of retrieval callers."""
+
+    @abstractmethod
+    def get(self, policy_id: str) -> Policy | None:
+        """Return the assigned policy, or ``None`` when it is unavailable."""
+
+
+class InMemoryPolicyRepository(PolicyRepository):
+    """In-memory policy store for tests and local composed demonstrations."""
+
+    def __init__(self, policies: tuple[Policy, ...] = ()) -> None:
+        self._policies = {policy.policy_id: policy for policy in policies}
+
+    def create(self, policy: Policy) -> None:
+        if not policy.policy_id:
+            raise PolicyEvaluationError("An assigned policy requires an identifier.")
+        if policy.policy_id in self._policies:
+            raise PolicyEvaluationError("An assigned policy already exists.")
+        self._policies[policy.policy_id] = policy
+
+    def get(self, policy_id: str) -> Policy | None:
+        return self._policies.get(policy_id)

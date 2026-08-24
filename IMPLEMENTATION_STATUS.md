@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 7–12 remediation
-Current Status: Phases 7–12 are implemented and verified; Phases 7 and 8 have real-provider verification.
+Current Phase: 13 — chunk-level authorization and context reconstruction
+Current Status: Phases 7–13 are implemented and verified; Phases 7 and 8 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review this Phase 7 verification checkpoint. Phase 13 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 13 checkpoint. Phase 14 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -92,12 +92,32 @@ Status: IMPLEMENTED.
 - CKKS representations are ephemeral for the candidate set; they are not
   persisted. Index lifecycle removal excludes them on subsequent retrieval.
 
+### Phase 13 — chunk-level authorization and context reconstruction
+
+Status: IMPLEMENTED.
+
+- `ContextReconstructionService` authenticates the supplied credential with
+  IAM, rejects a request whose supplied user differs from the authenticated
+  identity, and consumes only CKKS-refined candidates.
+- For every candidate it resolves non-content encrypted-record metadata,
+  resolves the assigned policy from an injected repository, executes
+  PIP/PDP/PEP, and decrypts only after the resulting signed grant reaches KMA.
+  Candidate retrieval itself conveys no authorization.
+- Missing metadata/policy, policy denial, wrong dataset scope/purpose/role/
+  department/clearance, and inactive lifecycle status produce no context for
+  that candidate. KMA, CP-ABE, and authenticated-decryption failures propagate
+  rather than falling back to plaintext.
+- `ProtectedRuntimeFactory` now fails closed without an injected
+  `PolicyRepository`; it exposes `context_reconstruction` alongside protected
+  retrieval.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
   70 passed, 7 skipped.
 - Windows real MinIO integration: `tests/test_minio_integration.py`: 1 passed.
 - Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
+- Phase 13 context/security tests: 25 passed.
 - Ubuntu/WSL OpenABE suite: 5 passed.
 - `python -m compileall -q hp_rag tests`: passed.
 - `python -m hp_rag`: passed in non-protected development mode.
@@ -112,4 +132,4 @@ Status: IMPLEMENTED.
 - There is no HTTP API, generation, audit-chain, deletion, or frontend phase.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 13 has not been started and remains out of scope for this checkpoint.
+Phase 14 has not been started and remains out of scope for this checkpoint.

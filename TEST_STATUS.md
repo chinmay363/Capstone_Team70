@@ -7,7 +7,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows result: **70 passed, 7 skipped**.
+Windows result: **81 passed, 7 skipped**.
 
 - Unit/component coverage: domain/configuration, IAM, PIP/PDP/PEP, KMA,
   classification, dataset adaptation, ingestion, encrypted storage, OpenDP,
@@ -16,6 +16,10 @@ Windows result: **70 passed, 7 skipped**.
   forged-decision rejection by KMA, role/department/clearance/purpose denial,
   encrypted storage, DP-attested FAISS insertion, CKKS candidate refinement,
   lifecycle exclusion, and encrypted MinIO-record serialization.
+- Phase 13 security coverage: IAM credential/request binding, candidate-to-
+  policy resolution, per-chunk role/department/clearance/purpose/dataset/
+  lifecycle denial, missing-policy denial, KMA-backed decryption only after
+  PEP allow, and FAISS→CKKS candidate handoff to minimal authorized context.
 - OpenABE host-dispatch tests verify Windows → `wsl.exe` and Linux/WSL → native
   `bash`. The real Ubuntu/WSL OpenABE suite passed: **5 passed** with
   `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.

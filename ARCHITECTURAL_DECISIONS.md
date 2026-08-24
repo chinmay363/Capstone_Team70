@@ -35,3 +35,11 @@ caller-controlled metadata field.
 FAISS performs ANN selection on attested DP vectors. TenSEAL encrypts and
 reranks only those candidate vectors. CKKS representations are ephemeral and
 FAISS never receives the CKKS context.
+
+## AD-007 — Policy-resolved context reconstruction
+
+CKKS-refined candidate IDs are not authorization evidence. Context
+reconstruction authenticates the caller, resolves each candidate's encrypted
+metadata and assigned policy through an injected `PolicyRepository`, then uses
+the existing PIP/PDP/PEP capability path before KMA-backed decryption. A
+missing policy or denied decision contributes no plaintext context.

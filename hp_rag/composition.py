@@ -11,10 +11,10 @@ from hp_rag.exceptions import ConfigurationError
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
-from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, RuleBasedPolicyEngine
+from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, PolicyRepository, RuleBasedPolicyEngine
 from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
-from hp_rag.retrieval import SecureRetrievalService
+from hp_rag.retrieval import ContextReconstructionService, SecureRetrievalService
 from hp_rag.vector_index import FaissProtectedVectorIndex
 
 
@@ -41,6 +41,7 @@ class ProtectedRuntime:
     privacy: EmbeddingPrivacyService
     index: FaissProtectedVectorIndex
     retrieval: SecureRetrievalService
+    context_reconstruction: ContextReconstructionService
 
 
 class ProtectedRuntimeFactory:
@@ -53,6 +54,7 @@ class ProtectedRuntimeFactory:
         users: UserRepository,
         protected_keys: ProtectedKeyRepository,
         minio_client: object | None = None,
+        policies: PolicyRepository | None = None,
     ) -> ProtectedRuntime:
         if not settings.protected_mode:
             raise ConfigurationError("Protected runtime composition requires HP_RAG_PROTECTED_MODE=true.")
@@ -64,6 +66,8 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires OpenABE and MinIO configuration.")
         if not settings.ollama_base_url or not settings.embedding_model:
             raise ConfigurationError("Protected runtime requires configured Ollama embeddings.")
+        if policies is None:
+            raise ConfigurationError("Protected runtime requires an injected assigned-policy repository.")
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
         pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants)
         kma = KeyManagementService(
@@ -124,7 +128,8 @@ class ProtectedRuntimeFactory:
             index,
             TenSEALCKKSProvider(dimension),
         )
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval)
+        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies)
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

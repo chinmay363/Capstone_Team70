@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-08-24 — Phase 13 chunk-level authorization and context reconstruction
+
+- Added the fail-closed `ContextReconstructionService` and injected assigned-
+  policy repository boundary to protected runtime composition.
+- Context now authenticates the retrieval credential, authorizes each
+  CKKS-refined candidate independently, and decrypts only after a PEP-issued
+  grant reaches KMA.
+- Added context security and FAISS/CKKS integration coverage. Focused tests:
+  25 passed; full Windows regression: 81 passed, 7 gated external-provider
+  skips.
+
 ## 2026-08-24 — Phase 7 live MinIO verification
 
 - Ran the opt-in `test_minio_integration.py` against the live local Windows

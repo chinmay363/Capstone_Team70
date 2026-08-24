@@ -15,6 +15,11 @@ unencrypted local storage.
   context remains inside the HE provider and is not exposed to FAISS.
 - Query text is not persisted by query protection; its keyed HMAC reference is
   not encryption or semantic confidentiality.
+- Context reconstruction authenticates its credential through IAM, compares the
+  authenticated identity with the retrieval request, then evaluates every
+  refined candidate independently through PIP/PDP/PEP. Candidate IDs have no
+  key-release authority. Only a signed allow grant reaches KMA, and only the
+  resulting successful decrypt enters plaintext context.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, or cross-process security boundary. OpenABE, MinIO,
