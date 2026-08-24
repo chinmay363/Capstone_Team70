@@ -19,8 +19,9 @@ treated as proof that no personal data exists. Findings retain category,
 confidence, detector, and span only, not matched plaintext values.
 
 `DocumentIngestionService` enforces the ordering normalize → chunk → detect
-PII → classify sensitivity/privacy → assign policy. Its output is transient
-until the encrypted storage phase; no new plaintext chunk repository is used.
+PII → classify sensitivity/privacy → assign policy. Its output is encrypted
+with AES-GCM before storage; the repository does not retain plaintext chunk
+content. The CP-ABE DEK-protection requirement remains blocked.
 
 Separate configurable privacy budgets will be used for embeddings, queries,
 and output. Epsilon values in `.env.example` are development defaults for

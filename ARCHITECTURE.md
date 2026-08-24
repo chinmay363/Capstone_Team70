@@ -14,10 +14,14 @@ classification is now implemented with deterministic, local chunk-level PII
 detection and a separate configurable sensitivity classifier. A
 configuration-selected dataset adapter registry currently supplies an Enron
 adapter. Ingestion now normalizes, chunks, classifies, and assigns each chunk
-its own resource attributes and policy before persistent storage. CP-ABE,
-encrypted storage, differential privacy, FAISS, CKKS/HE, generation,
-monitoring, audit, deletion, continual learning, HTTP API, and frontend
-implementation remain pending.
+its own resource attributes and policy before persistent storage. Each
+prepared chunk is now encrypted with AES-GCM under a unique KMA-managed DEK;
+only ciphertext and non-content authorization metadata enter the encrypted
+chunk repository. CP-ABE protection of each DEK is blocked by a missing
+compatible provider, so the full envelope-encryption layer remains incomplete.
+Differential privacy, FAISS, CKKS/HE, generation, monitoring, audit,
+deletion, continual learning, HTTP API, and frontend implementation remain
+pending.
 
 `enron_rag/` remains a separate, preserved baseline. It provides EnronQA
 loading, preprocessing, BGE/FAISS and BM25 retrieval, optional reranking,
@@ -47,8 +51,9 @@ adapters can be implemented independently.
 `Document` and `DocumentChunk` always retain dataset identity, a document
 identifier, and source reference. The target pipeline chunks before applying
 fine-grained classification, policy, and encryption. Plaintext document
-content is currently represented by the domain model because the preserved
-baseline requires it; permanent protected storage is not yet implemented.
+content is represented by the domain model only in trusted preparation and
+authorized transient reconstruction. The encrypted chunk repository has no
+plaintext content field.
 
 The KMA boundary is separate from storage by contract. Provider contracts do
 not expose master-key material to application configuration, vector search,

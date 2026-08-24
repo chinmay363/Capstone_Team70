@@ -1,6 +1,6 @@
 # API
 
-No HTTP API is implemented in Phase 0. `python -m hp_rag` is a local
+No HTTP API is implemented through the current partial Phase 7 state. `python -m hp_rag` is a local
 configuration/startup check, not a network service.
 
 The planned backend API will expose endpoints for authentication, ingestion,

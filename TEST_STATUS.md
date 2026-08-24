@@ -15,9 +15,12 @@
   selection, and deliberate absence of DocVQA)
 - Ingestion tests: 2 passed on 2026-08-24 (chunking before classification and
   independently assigned per-chunk policies)
+- Encrypted storage tests: 4 passed on 2026-08-24 (no plaintext record,
+  PDP-gated decryption, authenticated tamper failure, and file persistence)
 - Retrieval tests: legacy baseline has no project-level test suite
 - Deletion tests: not implemented
 - Frontend tests: frontend not implemented
 
-Last run: `python -m pytest` on 2026-08-24 — 35 passed in 2.28 seconds.
-`python -m compileall -q hp_rag tests` and `python -m hp_rag` also passed.
+Last run: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest` on 2026-08-24
+— 39 passed in 6.03 seconds. `python -m compileall -q hp_rag tests` and
+`python -m hp_rag` also passed.

@@ -4,9 +4,18 @@ from pathlib import Path
 import pytest
 
 from hp_rag.domain.models import DecisionEffect, DocumentChunk, PolicyDecision
-from hp_rag.encryption import EncryptedChunkStorageService, InMemoryEncryptedChunkRepository
+from hp_rag.encryption import (
+    EncryptedChunkStorageService,
+    FileEncryptedChunkRepository,
+    InMemoryEncryptedChunkRepository,
+)
 from hp_rag.exceptions import AuthorizationDeniedError, EncryptionError
-from hp_rag.kma import InMemoryProtectedKeyRepository, KeyManagementService, LocalFileMasterKeyProvider
+from hp_rag.kma import (
+    FileProtectedKeyRepository,
+    InMemoryProtectedKeyRepository,
+    KeyManagementService,
+    LocalFileMasterKeyProvider,
+)
 
 
 def make_storage(tmp_path: Path) -> tuple[EncryptedChunkStorageService, InMemoryEncryptedChunkRepository]:
@@ -62,3 +71,26 @@ def test_ciphertext_tampering_fails_authenticated_decryption(tmp_path: Path) -> 
 
     with pytest.raises(EncryptionError):
         storage.decrypt(chunk.chunk_id, allow())
+
+
+def test_file_repository_persists_ciphertext_without_plaintext_content(tmp_path: Path) -> None:
+    master_keys = LocalFileMasterKeyProvider(tmp_path / "kma" / "master.key")
+    key_records = FileProtectedKeyRepository(tmp_path / "kma" / "protected_keys.json")
+    encrypted_records = tmp_path / "storage" / "chunks.json"
+    storage = EncryptedChunkStorageService(
+        KeyManagementService(master_keys, key_records),
+        FileEncryptedChunkRepository(encrypted_records),
+    )
+    chunk = DocumentChunk(
+        "enron", "doc-1", "doc-1:chunk:0", 0, "Sensitive email body",
+        access_policy_id="policy:enron:doc-1:chunk:0:v1",
+    )
+
+    storage.encrypt_and_store(chunk, allow())
+    reopened = EncryptedChunkStorageService(
+        KeyManagementService(master_keys, FileProtectedKeyRepository(tmp_path / "kma" / "protected_keys.json")),
+        FileEncryptedChunkRepository(encrypted_records),
+    )
+
+    assert "Sensitive email body" not in encrypted_records.read_text(encoding="utf-8")
+    assert reopened.decrypt(chunk.chunk_id, allow()).content == "Sensitive email body"

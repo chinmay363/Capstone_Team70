@@ -13,8 +13,9 @@
 - Domain representation: future adapters return `Document` objects with
   `dataset`, `document_id`, and `source_reference`; each chunk keeps dataset,
   document, and chunk identity.
-- PII/sensitivity: no classifier is active. Email content can contain
-  personal and sensitive information and must be handled accordingly.
+- PII/sensitivity: deterministic chunk-level PII and sensitivity classifiers
+  are active during trusted preparation. Email content can contain personal
+  and sensitive information and must be handled accordingly.
 - Dataset files: not committed to Git.
 
 ## Future dataset: DocVQA

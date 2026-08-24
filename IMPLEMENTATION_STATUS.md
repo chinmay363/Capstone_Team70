@@ -1,17 +1,18 @@
 # Implementation Status
 
 Current Phase: 7
-Current Status: In progress
+Current Status: Blocked — Phase 7 CP-ABE provider unavailable
 Last Updated: 2026-08-24
-Last Verified: Phase 6, 2026-08-24
-Next Task: Assess an available CP-ABE implementation; implement AES-GCM chunk
-storage and only integrate ABE if a real supported binding is available.
+Last Verified: Phase 7 partial implementation, 2026-08-24
+Next Task: Provision a supported, real CP-ABE Python binding or service, then
+integrate it as the DEK-protection provider and complete Phase 7.
 
 ## Current system status
 
-The repository now has an HP-RAG foundation beside a preserved Enron baseline.
-The new package supplies IAM, PIP/PDP/PEP, a prototype KMA/key hierarchy, and
-the Phase 0 foundation beside the preserved Enron baseline.
+The repository supplies a modular HP-RAG foundation, IAM, PIP/PDP/PEP,
+prototype KMA/key hierarchy, per-chunk classification/policy assignment,
+Enron adapter, and AES-GCM encrypted chunk storage beside the preserved Enron
+baseline. The full Phase 7 CP-ABE requirement is blocked.
 
 ## Phase 0 — Architecture foundation
 
@@ -128,10 +129,24 @@ the Phase 0 foundation beside the preserved Enron baseline.
 
 - Objective: Encrypt each classified/assigned chunk with a unique DEK and
   protect the DEK using a real CP-ABE provider; persist only protected data.
-- Status: In progress.
-- Completed work: None.
-- Tests: Not implemented.
-- Next action: Verify ABE dependency availability before implementation.
+- Status: Blocked; AES-GCM portion implemented and verified, CP-ABE pending.
+- Completed work: `hp_rag.encryption` creates a unique KMA-managed DEK per
+  chunk, encrypts content with AES-GCM and metadata AAD, and persists only
+  ciphertext, nonce, and non-content authorization metadata. File-backed
+  storage was verified across repository re-open. KMA release remains
+  PDP-decision-gated.
+- Tests: `tests/test_encrypted_storage.py` has 4 checks. Project suite: 39
+  passed with third-party pytest plugin autoload disabled.
+- Blocker: no installed `charm`, `openabe`, `pyopenabe`, or `abe` module was
+  found. `python -m pip index versions charm-crypto` returned no matching
+  distribution for the current environment. No plaintext, no-op, or
+  root-key-wrapping substitute is represented as CP-ABE.
+- Security limitation: The current KMA root-key wrapping plus AES-GCM storage
+  is not CP-ABE and must not be described as complete ABE envelope encryption.
+- Next action: Obtain a maintained, supported CP-ABE provider compatible with
+  Python 3.12/Windows or expose an approved external CP-ABE service through a
+  provider interface; then add authorization/decryption tests and complete
+  this phase before advancing.
 
 ## Later phases
 
@@ -142,8 +157,9 @@ research evaluation.
 
 ## Current blockers
 
-None. Production-provider availability must be assessed before the phases
-that require ABE, DP, or CKKS implementations.
+Phase 7 is blocked by the absence of a compatible CP-ABE dependency or service.
+The repository has verified the locally available package namespace and the
+package index for `charm-crypto`; neither supplies a usable provider.
 
 ## Known bugs
 
@@ -152,9 +168,10 @@ without its external prerequisites.
 
 ## Last verified commit
 
-`20faad4` is the pre-foundation baseline checkpoint. Phase 0–3 changes are
-verified but not committed.
+`7a006cf` is the Phase 7 recovery checkpoint. It records the verified
+AES-GCM implementation, CP-ABE blocker, documentation, and storage test.
 
 ## Last verified test status
 
-35 project-level tests passed on 2026-08-24.
+39 project-level tests passed on 2026-08-24 with
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.

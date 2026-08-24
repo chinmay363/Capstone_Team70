@@ -5,10 +5,12 @@ retrieval-augmented generation (RAG) in enterprise settings. Its target
 architecture separates identity and authorization, key management, data
 privacy, secure retrieval, controlled generation, audit, and deletion.
 
-The current repository contains a verified Phase 0 architecture foundation
-and a preserved Enron baseline RAG under `enron_rag/`. Security and privacy
-providers are declared as interfaces; they are not yet implemented or
-claimed as active protections.
+The current repository has completed Phases 0–6 and contains a partial,
+verified Phase 7 implementation: IAM, PIP/PDP/PEP, a prototype KMA,
+per-chunk classification/policy assignment, Enron adaptation, and AES-GCM
+encrypted chunk storage. CP-ABE is not implemented because no usable binding
+is available in the current environment. The preserved Enron baseline remains
+separate under `enron_rag/`.
 
 ## Architecture target
 
@@ -47,7 +49,7 @@ python -m pytest
 
 `python -m hp_rag` validates local configuration and creates non-secret
 runtime directories. It does not contact Ollama or any other external
-service in the current phase.
+service.
 
 The existing baseline can be run from its directory after dataset and model
 prerequisites are available:

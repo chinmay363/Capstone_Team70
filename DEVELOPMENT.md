@@ -49,3 +49,9 @@ The Phase 3 local KMA provider is instantiated explicitly with a root-key
 file path, normally under ignored `var/`. Do not create or commit a root-key
 file manually. A production deployment must replace this provider with a KMS
 or HSM-backed implementation.
+
+Phase 7 requires a maintained CP-ABE Python binding or an approved external
+CP-ABE service. The current Windows/Python 3.12 environment has no installed
+`charm`, `openabe`, `pyopenabe`, or `abe` module, and the package index did
+not provide `charm-crypto`. Do not replace this requirement with a no-op or
+KMA-only wrapper.

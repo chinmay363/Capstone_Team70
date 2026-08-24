@@ -7,9 +7,9 @@ environment validation, typed failure classes, and signed bearer-token IAM.
 `HMACTokenCodec` validates issuer, signature, structure, and expiry before a
 token subject is resolved through the current user repository; inactive and
 unknown identities are denied. IAM returns identity attributes only.
-PIP/PDP/PEP and a prototype KMA/key hierarchy are active. No CP-ABE,
-encrypted chunk storage, TLS enforcement, or tamper-evident audit
-implementation is active yet.
+PIP/PDP/PEP and a prototype KMA/key hierarchy are active. AES-GCM encrypted
+chunk storage is implemented with per-chunk DEKs and metadata AAD. CP-ABE,
+TLS enforcement, and tamper-evident audit implementation are not active.
 
 ## Threat model
 
@@ -36,9 +36,10 @@ stub interfaces as working protections.
   provider. Release requires an allow decision whose policy ID matches the
   protected-key record. Key lifecycle states prevent release after revocation
   or destruction.
-- Per-chunk envelope encryption will use AES-GCM for content with a protected
-  DEK; the CP-ABE provider will be selected and documented before Phase 7 is
-  marked complete.
+- AES-GCM encrypts each chunk under a unique random DEK after KMA-gated
+  release. The repository persists ciphertext, nonce, and non-content
+  resource metadata only. Full envelope encryption remains incomplete because
+  a CP-ABE provider is unavailable to protect the DEK by resource policy.
 - Audit will minimize protected content and maintain a hash chain.
 - Networked production deployment will require TLS and authenticated service
   channels. Local development startup does not provide TLS.
@@ -48,8 +49,8 @@ stub interfaces as working protections.
 The `LocalFileMasterKeyProvider` stores a development root key on local disk;
 it is not an HSM, cloud KMS, or production key-custody solution. It attempts
 POSIX-style owner-only file permissions, but Windows ACL enforcement remains a
-deployment responsibility. CP-ABE DEK protection and encrypted chunk storage
-are not implemented yet.
+deployment responsibility. CP-ABE DEK protection is not implemented. The
+current root-key wrapping is not an ABE substitute.
 
 Plaintext is currently permitted only in the local, trusted in-memory
 preparation path. It is normalized, chunked, classified, and policy-assigned

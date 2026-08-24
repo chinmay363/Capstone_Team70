@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-08-24 — Phase 7 partial AES-GCM encrypted storage
+
+- Added per-chunk AES-GCM encrypted storage with KMA-gated unique DEKs,
+  metadata AAD, and in-memory/file repositories that do not persist plaintext
+  content.
+- Added four encrypted-storage tests; project suite reached 39 passing tests.
+- CP-ABE remains blocked because no compatible binding or service is available;
+  this entry does not mark Phase 7 complete.
+
 ## 2026-08-24 — Phase 6 ingestion and chunking
 
 - Added trusted document preparation, deterministic chunking, and

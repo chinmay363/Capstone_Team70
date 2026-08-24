@@ -78,3 +78,20 @@
   sensitive boundary; protection at rest begins only once Phase 7 succeeds.
 - Research implications: Per-chunk attributes and policy decisions are
   available for later access-granularity evaluation.
+
+## AD-006 — Do not substitute KMA wrapping for CP-ABE
+
+- Date: 2026-08-24
+- Status: Phase 7 blocked
+- Context: AES-GCM encrypted chunk storage is available through the existing
+  KMA, but no compatible CP-ABE binding is installed or available through the
+  package index in this environment.
+- Decision: Keep the real AES-GCM/KMA implementation as a partial Phase 7
+  result and stop before claiming CP-ABE completion.
+- Reason: A root-key-wrapped DEK does not provide the required
+  ciphertext-policy ABE semantics.
+- Security and privacy implications: Stored chunk content is authenticated and
+  encrypted at rest, but attribute-based cryptographic DEK protection is
+  absent. Policy enforcement remains an application/KMA boundary.
+- Research implications: No ABE performance, security, or ablation claim can
+  be made until a real provider is integrated.
