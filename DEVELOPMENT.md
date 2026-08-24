@@ -107,13 +107,16 @@ The light-only Next.js frontend is in `frontend/`:
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run typecheck
 npm run lint
 npm run build
 $env:HP_RAG_BACKEND_URL='http://127.0.0.1:8000'
 npm run dev
 ```
+
+The checked-in lockfile includes the ESLint 9 flat-config compatibility
+dependency used to apply Next.js 15's `next/core-web-vitals` rules.
 
 `HP_RAG_BACKEND_URL` is a server-side proxy target, not a secret. Explicitly
 compose `FrontendHttpApplication` from real protected services, an external

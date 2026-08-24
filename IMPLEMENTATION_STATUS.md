@@ -54,7 +54,7 @@ Status: IMPLEMENTED — runtime composition, unit coverage, and real Windows-hos
 
 ### Phase 9 — OpenDP embedding protection
 
-Status: PARTIAL — implementation and backend verification are complete; local Next.js dependency verification is blocked by the npm installation state documented below.
+Status: IMPLEMENTED.
 
 - Privacy-level configuration now controls each operation's clipping bound,
   sensitivity, and epsilon. The pure OpenDP Laplace mechanism reports and
@@ -232,7 +232,7 @@ Status: IMPLEMENTED.
 
 ### Phase 19 — Next.js frontend
 
-Status: PARTIAL — implementation and backend verification are complete; local Next.js dependency verification is blocked by the npm installation state documented below.
+Status: IMPLEMENTED — frontend, backend API, and production-build verification are complete.
 
 - Added a responsive light-only Next.js/TypeScript application with distinct
   login, user query, and administrator lifecycle/audit/security-summary views.
@@ -246,6 +246,10 @@ Status: PARTIAL — implementation and backend verification are complete; local 
 - Admin document addition/reprocessing uses `ContinualLearningService`; delete
   uses `DeletionService`; lifecycle/audit/monitoring/key views use sanitized,
   backend-authorized summaries. A missing login/audit adapter fails closed.
+- The browser API client now treats JSON responses as untrusted: an endpoint
+  supplies a structural decoder before its response can be used as a typed
+  value. Error envelopes are checked independently, so malformed successful
+  responses fail safely rather than crossing the UI boundary as trusted data.
 
 ## Verification
 
@@ -265,6 +269,10 @@ Status: PARTIAL — implementation and backend verification are complete; local 
   embedding smoke passed again with `llama3.2:1b` (**1 passed**, 2048
   dimensions). Existing OpenABE/MinIO storage providers were unchanged and
   retain their Phase 7/17 live verification.
+- Phase 19 frontend verification: `npm run typecheck`, `npm run lint`, and
+  `npm run build`: **passed**. The package lock and ESLint 9 flat configuration
+  make the frontend dependency and lint setup reproducible.
+- Phase 19 backend API contract tests: **4 passed**.
 - Phase 13–15 context, generation, PPRG, and output-privacy tests: 24 passed,
   1 opt-in external-provider skip.
 - Ubuntu/WSL OpenABE suite: 5 passed.
@@ -278,15 +286,13 @@ Status: PARTIAL — implementation and backend verification are complete; local 
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- The frontend/API source is implemented, but its local npm verification is
-  currently blocked as documented in `TEST_STATUS.md`. Continual learning evolves
-  protected corpus/index representations, not Ollama model weights; it cannot claim
-  model-weight machine unlearning. The file-backed FAISS implementation is
+- Continual learning evolves protected corpus/index representations, not Ollama
+  model weights; it cannot claim model-weight machine unlearning. The file-backed
+  FAISS implementation is
   in-process, so recovery after a process restart requires an explicit safe
   protected reindex while the version gate remains closed. Output DP is
   limited to the documented randomized release/abstain decision and cannot
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 18 is complete. Phase 19 implementation is checkpointed with the local
-frontend npm verification blocker documented above. Phase 20 has not started.
+Phase 19 is complete and verified. Phase 20 has not started.

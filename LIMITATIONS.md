@@ -23,9 +23,9 @@
   in-memory policy
   repository is suitable only for tests/local demonstrations; a production
   deployment needs durable policy persistence and service identity.
-- Phase 19 frontend source and backend API contracts are implemented, but the
-  local npm installer stalled and left `frontend/node_modules` without the
-  `next`, `tsc`, and `eslint` executable shims. Frontend typecheck, lint, and
-  production-build verification must be rerun after a successful clean npm
-  installation; the backend remains fail-closed if no API/login/audit adapter
-  is composed.
+- The frontend remains a presentation layer: deployments must compose it with
+  a real protected backend, external login provider, and separately authorized
+  audit-access adapter. Missing adapters fail closed.
+- The verified frontend install reports three high-severity npm audit advisories
+  in the pinned dependency graph. They require a separately reviewed dependency
+  upgrade and were not changed as part of this Phase 19 verification remediation.

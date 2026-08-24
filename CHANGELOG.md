@@ -2,6 +2,12 @@
 
 ## 2026-08-24 — Phase 19 Next.js frontend
 
+- Completed Phase 19 verification after a clean Windows npm installation:
+  TypeScript typecheck, ESLint 9 flat-config linting, and the Next.js production
+  build pass; the prior local npm-install blocker is removed.
+- Replaced unsafe generic JSON assertions in the browser API client with
+  endpoint response decoders. Malformed successful responses now fail safely,
+  while API error envelopes remain safely narrowed and surfaced.
 - Added the light-only, responsive Next.js/TypeScript frontend with separate
   user query and administrator lifecycle/audit/security-summary views, loading,
   empty, denied, confirmation, and error states.
