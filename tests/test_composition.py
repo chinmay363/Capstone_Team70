@@ -7,6 +7,7 @@ import pytest
 from hp_rag.application import HP_RAGApplication
 from hp_rag.composition import ProtectedRuntimeFactory, RuntimeSecrets
 from hp_rag.config.settings import Settings
+from hp_rag.embeddings import OllamaEmbeddingProvider
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.identity import InMemoryUserRepository
 from hp_rag.kma import InMemoryProtectedKeyRepository
@@ -56,6 +57,7 @@ def test_factory_requires_real_provider_configuration(tmp_path) -> None:
     )
     assert isinstance(runtime.pep, PolicyEnforcementPoint)
     assert isinstance(runtime.storage, EncryptedChunkStorageService)
+    assert isinstance(runtime.embeddings._provider, OllamaEmbeddingProvider)
 
 
 def test_factory_rejects_unprotected_storage_selection(tmp_path) -> None:

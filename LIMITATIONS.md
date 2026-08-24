@@ -1,7 +1,8 @@
 # Limitations
 
-- No local Ollama embedding service/model or MinIO server is configured for
-  live integration verification.
+- Ollama is verified against the existing Windows-host service. Live MinIO
+  verification is blocked because Docker's `com.docker.service` is stopped and
+  the current user cannot start it; no standalone MinIO server is installed.
 - The WSL Python environment used for OpenABE verification does not currently
   have TenSEAL, OpenDP, or FAISS for a complete WSL regression run.
 - The local KMA root-key provider and in-process authorization capability are

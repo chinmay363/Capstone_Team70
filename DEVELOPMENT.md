@@ -24,6 +24,13 @@ python -m pytest -q tests/test_openabe_envelope.py
 $env:HP_RAG_RUN_OLLAMA_INTEGRATION='1'
 $env:HP_RAG_EMBEDDING_MODEL='<local-model>'
 python -m pytest -q tests/test_ollama_integration.py
+$env:HP_RAG_RUN_MINIO_INTEGRATION='1'
+$env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
+$env:HP_RAG_MINIO_BUCKET='hp-rag-integration'
+$env:HP_RAG_MINIO_SECURE='false'
+$env:HP_RAG_MINIO_ACCESS_KEY='<development-access-key>'
+$env:HP_RAG_MINIO_SECRET_KEY='<development-secret-key>'
+python -m pytest -q tests/test_minio_integration.py
 ```
 
 When Python runs on the Windows host, the provider launches `wsl.exe -d Ubuntu`
@@ -31,5 +38,15 @@ to execute OpenABE. When Python runs inside Linux/WSL, it invokes native
 `bash` and OpenABE tools directly; it never invokes `wsl.exe`. A full WSL
 regression run also requires WSL installations of TenSEAL, OpenDP, and FAISS.
 
-The MinIO repository is implemented with the `minio` Python client; configure
-a dedicated bucket and validate it against a real server before deployment.
+The MinIO repository is implemented with the `minio` Python client. The live
+test reads only the environment variables above; do not hard-code credentials.
+With a working Docker Desktop daemon, start a dedicated local server in a
+separate terminal:
+
+```powershell
+$env:MINIO_ROOT_USER=$env:HP_RAG_MINIO_ACCESS_KEY
+$env:MINIO_ROOT_PASSWORD=$env:HP_RAG_MINIO_SECRET_KEY
+docker run --rm --name hp-rag-minio-integration -p 127.0.0.1:9000:9000 -p 127.0.0.1:9001:9001 --env MINIO_ROOT_USER --env MINIO_ROOT_PASSWORD minio/minio server /data --console-address ':9001'
+```
+
+Use a dedicated test bucket and validate against a real server before deployment.

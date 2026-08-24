@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-08-24 — Phase 7/8 external-provider verification
+
+- Added opt-in real-MinIO integration coverage for encrypted-record round trips,
+  metadata and CP-ABE DEK preservation, and plaintext/root-secret exclusion.
+- Added real Ollama model-discovery, `/api/embed`, finite-vector, and dimension
+  assertions. Windows-host verification passed with the existing `llama3.2:1b`
+  model and a 2048-dimensional embedding; no model was downloaded or changed.
+- Completed the Windows regression after the test additions: 70 passed, 7
+  explicitly gated external-provider skips.
+- Recorded the exact Phase 7 external blocker: Docker Desktop's
+  `com.docker.service` is stopped and Windows denied starting it for the current
+  user, while no standalone MinIO server is installed or running.
+
 ## 2026-08-24 — OpenABE Linux/WSL dispatch verification
 
 - Fixed `OpenABECommandProvider` so Windows-hosted Python dispatches through

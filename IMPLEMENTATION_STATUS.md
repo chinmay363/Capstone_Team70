@@ -1,9 +1,9 @@
 # Implementation Status
 
 Current Phase: 7–12 remediation
-Current Status: Phase 7 and Phase 8 remain partial pending live MinIO and Ollama validation; Phases 9–12 are remediated and verified by local integration tests.
+Current Status: Phase 7 is blocked on a live MinIO server; Phase 8 is implemented and real-provider verified. Phases 9–12 are remediated and verified by local integration tests.
 Last Updated: 2026-08-24
-Next Task: Review the remediation checkpoint and provide OpenABE, MinIO, and Ollama prerequisites before Phase 13 is considered.
+Next Task: Start the installed Docker service with Windows administrator permission, run the live MinIO test, and review the resulting checkpoint before Phase 13 is considered.
 
 ## Remediation state
 
@@ -17,7 +17,7 @@ reporting it ready without those controls.
 
 ### Phase 7 — ABE, AES-GCM, and encrypted storage
 
-Status: PARTIAL — OpenABE is verified; live MinIO validation remains unavailable.
+Status: BLOCKED — OpenABE is verified; live MinIO validation is blocked by the local Docker service.
 
 - AES-GCM uses one random 256-bit DEK per chunk. KMA accepts only a short-lived,
   signed PEP authorization capability, never a caller-created `PolicyDecision`.
@@ -30,16 +30,27 @@ Status: PARTIAL — OpenABE is verified; live MinIO validation remains unavailab
   tests with `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.
   Native Linux dispatch invokes `bash` directly; Windows-hosted Python still
   dispatches through `wsl.exe`.
-- Current blocker: no MinIO server is configured for a live smoke test.
+- `test_minio_integration.py` is a separate opt-in real-server test. It writes
+  and reads a real object, verifies opaque CP-ABE DEK preservation plus
+  lifecycle/version metadata, and inspects the object to reject plaintext
+  content, a plaintext DEK, ABE root material, and KMA root material.
+- Current blocker: Docker Desktop is installed but `com.docker.service` is
+  stopped. Windows denied starting that service for the current user, and no
+  standalone MinIO server is installed or running. No in-memory substitution
+  was used.
 
 ### Phase 8 — Ollama embeddings
 
-Status: PARTIAL — runtime composition and unit coverage are complete; live Ollama verification is unavailable.
+Status: IMPLEMENTED — runtime composition, unit coverage, and real Windows-host Ollama verification pass.
 
 - `OllamaEmbeddingProvider` is selected by protected runtime composition.
-- The deterministic HTTP-fake tests remain, and `test_ollama_integration.py`
-  is an explicitly marked real-service smoke test.
-- Current blocker: no configured local embedding model/service; the smoke test skipped.
+- The deterministic HTTP-fake tests remain. `test_ollama_integration.py` is an
+  explicitly marked real-service smoke test; `test_composition.py` verifies
+  protected runtime composition selects `OllamaEmbeddingProvider`.
+- The Windows-host verification used the already-installed, explicitly
+  configured `llama3.2:1b` model. `/api/tags` confirmed that model, `/api/embed`
+  returned one finite 2048-dimensional vector, and the provider test passed.
+  No model was downloaded or changed, and WSL was not used for Ollama.
 
 ### Phase 9 — OpenDP embedding protection
 
@@ -85,7 +96,8 @@ Status: IMPLEMENTED.
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  70 passed, 6 skipped.
+  70 passed, 7 skipped.
+- Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
 - Ubuntu/WSL OpenABE suite: 5 passed.
 - `python -m compileall -q hp_rag tests`: passed.
 - `python -m hp_rag`: passed in non-protected development mode.
@@ -94,13 +106,13 @@ Status: IMPLEMENTED.
 
 ## Known limitations
 
-- MinIO repository behavior is covered by a deterministic client double, not a
-  live MinIO server in this environment.
+- Live MinIO verification is blocked only by the stopped Docker Windows
+  service and unavailable standalone MinIO executable described above.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
 - There is no HTTP API, generation, audit-chain, deletion, or frontend phase.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 13 must not start until the Phase 7 MinIO and Phase 8 Ollama validations are
-performed and reviewed.
+Phase 13 must not start until the Phase 7 MinIO validation is performed and
+reviewed.

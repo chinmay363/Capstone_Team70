@@ -7,9 +7,10 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 ## Current state
 
 Phases 0–6 are implemented as modular backend components. Remediation has
-integrated Phases 7–12 into a protected composition path. Real OpenABE/WSL
-verification now passes, but Phase 7 still awaits live MinIO verification and Phase 8 awaits a real
-Ollama smoke test. Do not begin Phase 13.
+integrated Phases 7–12 into a protected composition path. Real OpenABE/WSL and
+Windows-host Ollama verification now pass. Phase 7 remains blocked solely on a
+live MinIO server because the local Docker service cannot be started without
+Windows administrator permission. Do not begin Phase 13.
 
 Protected runtime composition enforces IAM → PIP → PDP → PEP → signed
 authorization capability → KMA → encrypted resource operation. It requires
@@ -26,6 +27,5 @@ python -m pytest -q
 python -m hp_rag
 ```
 
-The latest local run recorded 68 passing tests and six explicit external
-provider skips. See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for
-the exact blockers and [DEVELOPMENT.md](DEVELOPMENT.md) for provider setup.
+See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for the exact Phase 7
+blocker and [DEVELOPMENT.md](DEVELOPMENT.md) for provider setup.
