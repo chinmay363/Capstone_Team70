@@ -168,8 +168,8 @@ without its external prerequisites.
 
 ## Last verified commit
 
-`7a006cf` is the Phase 7 recovery checkpoint. It records the verified
-AES-GCM implementation, CP-ABE blocker, documentation, and storage test.
+The current Git checkpoint records the verified AES-GCM implementation,
+CP-ABE blocker, documentation, and storage test.
 
 ## Last verified test status
 
