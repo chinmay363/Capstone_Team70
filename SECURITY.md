@@ -15,6 +15,9 @@ embedding is implemented only as a trusted offline plaintext operation; raw
 vectors are not persistently stored before DP protection.
 Query-protection audit metadata contains only an opaque keyed query reference,
 never the raw query text.
+Phase 12 uses a trusted TenSEAL CKKS provider for candidate refinement. Its
+secret context is not exposed to FAISS or general retrieval orchestration;
+CKKS scores are approximate and are decrypted only within the trusted boundary.
 
 ## Threat model
 

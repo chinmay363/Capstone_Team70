@@ -138,3 +138,17 @@
 - Replaceability: The provider remains replaceable through
   `AttributeBasedEncryptionProvider`; storage orchestration does not depend on
   OpenABE types.
+
+## AD-009 — TenSEAL-backed CKKS candidate refinement
+
+- Date: 2026-08-24
+- Status: adopted and implemented in Phase 12
+- Context: Direct Microsoft SEAL has no maintained Python application binding
+  in this repository. Phase 12 requires actual CKKS, not plaintext reranking.
+- Decision: Use TenSEAL 0.3.17, backed by Microsoft SEAL, behind a dedicated
+  trusted provider for the FAISS candidate set only.
+- Security implications: FAISS receives no CKKS context or secret material.
+  The provider decrypts only approximate CKKS scores inside the trusted
+  boundary. CKKS is not used as a replacement for the FAISS candidate index.
+- Research implications: Parameters and measured latency must accompany any
+  reported result because precision and performance depend on them.

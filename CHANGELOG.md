@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-08-24 — Phase 12 TenSEAL CKKS candidate refinement
+
+- Added real Microsoft SEAL-backed TenSEAL CKKS vector encryption, encrypted
+  dot-product scoring, trusted score decryption, and candidate reranking.
+- Verified locally at degree 8192 with coefficient modulus `[60,40,40,60]`:
+  9.175 ms for two-vector encryption, 5.620 ms encrypted dot product, and
+  0.765 ms score decryption for one two-value candidate.
+
 ## 2026-08-24 — Phase 11 query protection
 
 - Added keyed opaque query references, separate query-budget gating,

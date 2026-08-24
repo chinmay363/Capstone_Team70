@@ -30,7 +30,10 @@ configuration with each vector, and does not persist raw vectors before Phase
 boundary with L1 clipping and separate embedding-budget accounting. A separate
 HP-RAG FAISS boundary accepts only DP-protected embeddings and returns only
 candidate references. The baseline FAISS implementation remains unchanged.
-CKKS/HE, generation, monitoring, audit,
+CKKS/HE candidate refinement is implemented through a dedicated TenSEAL
+provider. FAISS returns candidate IDs only; trusted CKKS code encrypts and
+reranks the candidate vectors, then alone decrypts approximate CKKS scores.
+Generation, monitoring, audit,
 deletion, continual learning, HTTP API, and frontend implementation remain
 pending.
 

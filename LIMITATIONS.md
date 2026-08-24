@@ -13,8 +13,9 @@
 - The Ollama embedding service requires a locally provisioned compatible
   model. It is exercised with a local HTTP fake in tests, not an end-to-end
   model inference benchmark.
-- No HE implementation is active; future CKKS refinement will introduce
-  computational and numerical-precision constraints.
+- CKKS refinement is active only for small FAISS candidate sets through
+  TenSEAL. Approximation error, key/context lifecycle, and performance require
+  measurement at realistic dimensions and candidate-set sizes.
 - The KMA uses a local development root-key provider, not an HSM or production
   key-custody system.
 - CP-ABE is available only when a verified OpenABE build is configured in WSL

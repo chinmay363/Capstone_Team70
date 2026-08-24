@@ -1,10 +1,10 @@
 # Implementation Status
 
-Current Phase: 12
-Current Status: In progress — Phase 11 complete; CKKS/HE next
+Current Phase: 13
+Current Status: In progress — Phase 12 complete; context reconstruction next
 Last Updated: 2026-08-24
 Last Verified: Phase 11 query protection, 2026-08-24
-Next Task: Evaluate a real CKKS/HE provider for candidate refinement.
+Next Task: Implement chunk-level authorization and minimal context reconstruction.
 
 ## Current system status
 
@@ -215,6 +215,18 @@ research evaluation.
   and sensitive-material separation. Project suite: 56 passed.
 
 ## Current blockers
+
+## Phase 12 — CKKS/HE secure retrieval
+
+- Status: Complete.
+- Started work: TenSEAL 0.3.17 (Microsoft SEAL-backed) was installed and a
+  dedicated trusted `TenSEALCKKSProvider` now creates CKKS contexts, encrypts
+  vectors, computes encrypted dot products, decrypts scores only inside the
+  provider, and reranks a supplied candidate set. The provider retains the
+  secret decryption context; FAISS has no key access. Full suite: 62 passed.
+  Measured locally for a one-candidate, two-value vector using degree 8192 and
+  coefficient modulus `[60,40,40,60]`: 9.175 ms encrypting two vectors, 5.620
+  ms encrypted dot product, and 0.765 ms trusted score decryption.
 
 ## Phase 11 — Query protection
 
