@@ -28,6 +28,7 @@ from hp_rag.domain.models import (
     SensitivityLevel,
 )
 from hp_rag.exceptions import EncryptionError, ResourceNotFoundError
+from hp_rag.interfaces.providers import AttributeBasedEncryptionProvider
 from hp_rag.kma.service import KeyManagementService
 
 
@@ -97,6 +98,9 @@ class EncryptedChunkRecord:
     metadata: ProtectedChunkMetadata
     nonce: bytes
     ciphertext: bytes
+    abe_protected_dek: bytes | None = None
+    abe_policy: str | None = None
+    abe_provider: str | None = None
 
 
 class EncryptedChunkRepository(ABC):
@@ -216,6 +220,13 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
             },
             "nonce": base64.b64encode(record.nonce).decode("ascii"),
             "ciphertext": base64.b64encode(record.ciphertext).decode("ascii"),
+            "abe_protected_dek": (
+                base64.b64encode(record.abe_protected_dek).decode("ascii")
+                if record.abe_protected_dek is not None
+                else None
+            ),
+            "abe_policy": record.abe_policy,
+            "abe_provider": record.abe_provider,
         }
 
     @staticmethod
@@ -265,24 +276,39 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
             metadata=metadata,
             nonce=base64.b64decode(value["nonce"]),
             ciphertext=base64.b64decode(value["ciphertext"]),
+            abe_protected_dek=(
+                base64.b64decode(value["abe_protected_dek"])
+                if value.get("abe_protected_dek")
+                else None
+            ),
+            abe_policy=value.get("abe_policy"),
+            abe_provider=value.get("abe_provider"),
         )
 
 
 class EncryptedChunkStorageService:
-    """Encrypts each chunk with AES-GCM using a KMA-managed unique DEK.
+    """Encrypts chunks with AES-GCM and optionally CP-ABE-protected DEK envelopes."""
 
-    This service is intentionally limited to AES-GCM content encryption and
-    KMA root-key wrapping. A CP-ABE implementation must protect the DEK before
-    this is considered the complete HP-RAG envelope-encryption layer.
-    """
-
-    def __init__(self, kma: KeyManagementService, repository: EncryptedChunkRepository):
+    def __init__(
+        self,
+        kma: KeyManagementService,
+        repository: EncryptedChunkRepository,
+        abe_provider: AttributeBasedEncryptionProvider | None = None,
+    ):
         self._kma = kma
         self._repository = repository
+        self._abe_provider = abe_provider
 
-    def encrypt_and_store(self, chunk: DocumentChunk, decision: PolicyDecision) -> EncryptedChunkRecord:
+    def encrypt_and_store(
+        self,
+        chunk: DocumentChunk,
+        decision: PolicyDecision,
+        abe_policy: str | None = None,
+    ) -> EncryptedChunkRecord:
         if not chunk.access_policy_id:
             raise EncryptionError("Chunk policy assignment is required before encryption.")
+        if self._abe_provider is not None and not abe_policy:
+            raise EncryptionError("A CP-ABE policy is required when an ABE provider is configured.")
         key = self._kma.create_chunk_key(chunk, chunk.access_policy_id)
         dek = self._kma.release_key(key.metadata.key_id, decision)
         metadata = ProtectedChunkMetadata.from_chunk(
@@ -295,13 +321,46 @@ class EncryptedChunkStorageService:
             ciphertext = AESGCM(dek).encrypt(nonce, chunk.content.encode("utf-8"), self._aad(metadata))
         except Exception as exc:
             raise EncryptionError("Chunk encryption failed.") from exc
-        record = EncryptedChunkRecord(metadata=metadata, nonce=nonce, ciphertext=ciphertext)
+        protected_dek = (
+            self._abe_provider.protect_dek(dek, abe_policy)
+            if self._abe_provider is not None and abe_policy is not None
+            else None
+        )
+        record = EncryptedChunkRecord(
+            metadata=metadata,
+            nonce=nonce,
+            ciphertext=ciphertext,
+            abe_protected_dek=protected_dek,
+            abe_policy=abe_policy,
+            abe_provider=(type(self._abe_provider).__name__ if self._abe_provider is not None else None),
+        )
         self._repository.create(record)
         return record
 
     def decrypt(self, chunk_id: str, decision: PolicyDecision) -> DocumentChunk:
         record = self._repository.get(chunk_id)
+        if record.abe_protected_dek is not None:
+            raise EncryptionError("CP-ABE-protected chunks require attribute-based decryption.")
         dek = self._kma.release_key(record.metadata.encryption_key_id, decision)
+        return self._decrypt_record(record, dek)
+
+    def decrypt_with_attributes(
+        self,
+        chunk_id: str,
+        decision: PolicyDecision,
+        principal_id: str,
+        attributes: tuple[str, ...],
+    ) -> DocumentChunk:
+        """Decrypt an ABE envelope after KMA confirms the requesting policy."""
+        record = self._repository.get(chunk_id)
+        if self._abe_provider is None or record.abe_protected_dek is None:
+            raise EncryptionError("The requested chunk does not have an ABE-protected DEK envelope.")
+        self._kma.authorize_key_access(record.metadata.encryption_key_id, decision)
+        user_key = self._abe_provider.issue_user_key(principal_id, attributes)
+        dek = self._abe_provider.recover_dek(record.abe_protected_dek, user_key)
+        return self._decrypt_record(record, dek)
+
+    def _decrypt_record(self, record: EncryptedChunkRecord, dek: bytes) -> DocumentChunk:
         try:
             plaintext = AESGCM(dek).decrypt(record.nonce, record.ciphertext, self._aad(record.metadata))
         except InvalidTag as exc:

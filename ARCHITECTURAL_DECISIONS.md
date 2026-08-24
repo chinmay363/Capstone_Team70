@@ -99,19 +99,42 @@
 ## AD-007 — CP-ABE provider evaluation remains reversible
 
 - Date: 2026-08-24
-- Status: no provider selected; Phase 7 blocked
+- Status: superseded by AD-008
 - Context: OpenABE was the original planned CP-ABE provider. Charm-Crypto was
   evaluated as a Python-native alternative because the project backend is
   Python.
-- Decision: Do not switch providers. Charm-Crypto v0.63 source installation
-  fails during Windows package metadata generation and required native
-  dependencies are unavailable. Retain OpenABE on WSL2/Ubuntu as the next
-  investigated option once WSL service access is restored.
+- Decision: Do not switch providers to Charm-Crypto. Its Windows source build
+  failed during metadata generation and required native dependencies were
+  unavailable. Continue with the originally planned OpenABE provider in WSL.
 - Reason: A provider change requires successful setup, CP-ABE key generation,
   authorized recovery, unauthorized failure, and envelope integration—not
   merely an advertised feature list.
 - Security implications: CP-ABE semantics and the envelope-encryption
-  architecture remain required; no fallback is accepted. The provider remains
-  replaceable behind the encryption/provider boundary.
-- Research implications: No OpenABE-versus-Charm result is reported. A future
-  evaluation may compare providers only after both are actually operational.
+  architecture remain required; no fallback is accepted.
+- Research implications: No OpenABE-versus-Charm result is reported.
+
+## AD-008 — OpenABE CP-ABE provider in WSL Ubuntu
+
+- Date: 2026-08-24
+- Status: adopted and implemented in Phase 7
+- Context: The original planned provider was OpenABE. A Windows-native
+  Charm-Crypto evaluation failed before a usable CP-ABE provider could be
+  produced. WSL2 Ubuntu provided the supported native toolchain path.
+- Decision: Select OpenABE's real CP-ABE CLI provider through
+  `OpenABECommandProvider`. Keep AES-GCM as the chunk-content cipher and use
+  CP-ABE exclusively to protect each random per-chunk DEK.
+- Reason: This preserves ciphertext-policy semantics while avoiding direct ABE
+  encryption of large document content.
+- Security implications: Authority master material and issued attribute keys
+  stay in a protected WSL Linux directory rather than the normal application
+  database. KMA authorization is required before an applicable attribute key
+  can be issued or reused. The local provider fails closed on WSL, command, or
+  native-library failure. OpenABE is AGPL-3.0, which requires license review
+  for any deployment beyond this research prototype.
+- Research implications: Phase 7 can now measure real CP-ABE envelope overhead
+  and authorization behavior. The current WSL build required documented
+  compatibility adjustments for OpenABE's bundled dependencies, so results
+  must state the provider build environment.
+- Replaceability: The provider remains replaceable through
+  `AttributeBasedEncryptionProvider`; storage orchestration does not depend on
+  OpenABE types.

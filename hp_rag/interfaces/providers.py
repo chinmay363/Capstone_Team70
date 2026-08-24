@@ -46,6 +46,10 @@ class KeyManagementProvider(ABC):
         """Release transient key material only for an already-approved policy decision."""
 
     @abstractmethod
+    def authorize_key_access(self, key_id: str, decision: PolicyDecision) -> None:
+        """Verify lifecycle and policy authorization without releasing symmetric material."""
+
+    @abstractmethod
     def revoke_key(self, key_id: str, reason: str) -> None:
         """Make a key unavailable for future decryption."""
 
@@ -66,6 +70,26 @@ class EncryptionProvider(ABC):
     @abstractmethod
     def decrypt_chunk(self, ciphertext: bytes, key: EncryptionKey, decision: PolicyDecision) -> str:
         """Authenticated decryption for already-authorized context reconstruction."""
+
+
+class AttributeBasedEncryptionProvider(ABC):
+    """Protects small envelope keys under ciphertext-policy ABE policies."""
+
+    @abstractmethod
+    def setup(self) -> None:
+        """Create authority material when it does not already exist."""
+
+    @abstractmethod
+    def protect_dek(self, dek: bytes, access_policy: str) -> bytes:
+        """Encrypt one symmetric DEK under a CP-ABE access policy."""
+
+    @abstractmethod
+    def issue_user_key(self, principal_id: str, attributes: Sequence[str]) -> str:
+        """Return a protected provider-local reference to an attribute key."""
+
+    @abstractmethod
+    def recover_dek(self, protected_dek: bytes, user_key_reference: str) -> bytes:
+        """Recover a DEK only when the referenced attributes satisfy its policy."""
 
 
 class EmbeddingProvider(ABC):

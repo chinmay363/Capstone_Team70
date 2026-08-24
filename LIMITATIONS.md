@@ -13,11 +13,12 @@
   computational and numerical-precision constraints.
 - The KMA uses a local development root-key provider, not an HSM or production
   key-custody system.
-- CP-ABE is unavailable in this environment; KMA root-key wrapping is not a
-  substitute for ciphertext-policy ABE.
-- Charm-Crypto v0.63 cannot currently build on this host, and WSL2 service
-  access is denied. OpenABE under Ubuntu requires an external environment
-  change before it can be evaluated or integrated.
+- CP-ABE is available only when a verified OpenABE build is configured in WSL
+  Ubuntu. An unavailable provider fails closed; KMA root-key wrapping is not
+  a substitute for ciphertext-policy ABE.
+- The verified OpenABE build required compatibility adjustments for its legacy
+  bundled dependencies on Ubuntu 24.04. Rebuilding or deploying it requires
+  repeatable provider-build validation and an OpenABE AGPL-3.0 license review.
 - No deletion, audit chain, frontend, or continual-learning implementation is
   active.
 - Dataset licensing, governance, retention, and legal compliance require

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-08-24 — Phase 7 real OpenABE CP-ABE envelope encryption
+
+- Integrated the replaceable `OpenABECommandProvider` through the ABE provider
+  boundary using the real OpenABE CP-ABE command tools in WSL Ubuntu.
+- Preserved AES-GCM for each chunk body and protected each unique 256-bit DEK
+  with a CP-ABE ciphertext-policy envelope.
+- Kept OpenABE authority master material and issued attribute secret keys in a
+  protected WSL Linux directory, outside normal application storage.
+- Added integration tests for authority setup, authorized recovery,
+  unauthorized denial, AES-GCM envelope recovery, independent DEKs, KMA
+  authorization enforcement, revocation, and destruction. The full project
+  suite reached 44 passing tests with the real provider configured.
+
 ## 2026-08-24 — Phase 7 Charm-Crypto evaluation
 
 - Evaluated Charm-Crypto v0.63 official source after package-index variants

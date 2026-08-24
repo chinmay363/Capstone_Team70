@@ -1,19 +1,19 @@
 # Implementation Status
 
-Current Phase: 7
-Current Status: Blocked — Phase 7 CP-ABE provider unavailable
+Current Phase: 8
+Current Status: In progress — Phase 7 complete; Phase 8 embeddings next
 Last Updated: 2026-08-24
-Last Verified: Phase 7 partial implementation, 2026-08-24
-Next Task: Provision WSL2/Ubuntu access with OpenABE, or another supported
-real CP-ABE provider, then integrate it as the DEK-protection provider and
-complete Phase 7.
+Last Verified: Phase 7 real OpenABE CP-ABE envelope encryption, 2026-08-24
+Next Task: Inspect the Phase 8 embedding requirements and implement the
+embedding provider while preserving the completed encrypted-storage boundary.
 
 ## Current system status
 
 The repository supplies a modular HP-RAG foundation, IAM, PIP/PDP/PEP,
 prototype KMA/key hierarchy, per-chunk classification/policy assignment,
 Enron adapter, and AES-GCM encrypted chunk storage beside the preserved Enron
-baseline. The full Phase 7 CP-ABE requirement is blocked.
+baseline. The full Phase 7 CP-ABE requirement is complete through the
+replaceable OpenABE WSL provider.
 
 ## Phase 0 — Architecture foundation
 
@@ -130,46 +130,42 @@ baseline. The full Phase 7 CP-ABE requirement is blocked.
 
 - Objective: Encrypt each classified/assigned chunk with a unique DEK and
   protect the DEK using a real CP-ABE provider; persist only protected data.
-- Status: Blocked; AES-GCM portion implemented and verified, CP-ABE pending.
-- Completed work: `hp_rag.encryption` creates a unique KMA-managed DEK per
-  chunk, encrypts content with AES-GCM and metadata AAD, and persists only
-  ciphertext, nonce, and non-content authorization metadata. File-backed
-  storage was verified across repository re-open. KMA release remains
-  PDP-decision-gated.
-- Tests: `tests/test_encrypted_storage.py` has 4 checks. Project suite: 39
-  passed with third-party pytest plugin autoload disabled.
-- Blocker: Charm-Crypto was evaluated from official source tag `v0.63` after
-  both `charm-crypto` and `charm-crypto-framework` were unavailable from the
-  configured package index. `pip install --no-build-isolation` failed during
-  metadata generation on Windows with `WinError 2` while `setup.py` attempted
-  to rename `charm/config.py`. The system also lacks `make`, `flex`, `bison`,
-  and PBC/GMP/OpenSSL development packages. No plaintext, no-op, or
-  root-key-wrapping substitute is represented as CP-ABE.
-- WSL/OpenABE investigation: `wsl.exe --status` and `wsl.exe --list --verbose`
-  both fail with `Wsl/EnumerateDistros/Service/E_ACCESS_DENIED`. Upstream
-  OpenABE documents CP-ABE support, so WSL2/Ubuntu plus OpenABE remains the
-  next viable real-provider path once WSL service access is restored.
-- Security limitation: The current KMA root-key wrapping plus AES-GCM storage
-  is not CP-ABE and must not be described as complete ABE envelope encryption.
-- Next action: Restore WSL2 service access, install an Ubuntu distribution,
-  build OpenABE with its documented dependencies, and expose its CP-ABE
-  operations through the existing provider boundary. Alternatively, supply a
-  supported CP-ABE service. Then add authorization/decryption tests and
-  complete this phase before advancing.
+- Status: Complete.
+- Completed work: `hp_rag.encryption` retains AES-GCM as the chunk-content
+  cipher under a fresh 256-bit DEK per chunk. `OpenABECommandProvider` uses
+  OpenABE CP-ABE in WSL to protect the DEK under a ciphertext policy. The
+  encrypted-chunk repository stores AES-GCM ciphertext, nonce, non-content
+  metadata, the OpenABE-protected DEK, and no plaintext content. CP-ABE
+  authority master material and attribute secret keys remain in a protected
+  WSL Linux directory, outside normal application and document databases.
+  KMA checks an allow decision and key lifecycle before any attribute-key
+  reference is issued; CP-ABE chunks reject the legacy direct KMA decrypt
+  route.
+- Provider: Original planned provider OpenABE, selected as the real CP-ABE
+  provider. Charm-Crypto was evaluated and rejected only because the native
+  Windows build was not usable; no mock provider was introduced.
+- Tests: `tests/test_encrypted_storage.py` retains 4 AES/KMA storage checks.
+  `tests/test_openabe_envelope.py` adds 5 real-provider checks for setup,
+  authorized recovery, unauthorized failure, AES-GCM envelope recovery,
+  independent DEKs, KMA authorization, and revoked/destroyed behavior.
+  Project suite: 44 passed with `HP_RAG_OPENABE_ROOT` set and third-party
+  pytest plugin autoload disabled.
+- Operational requirement: OpenABE must be built in WSL Ubuntu and configured
+  with an absolute WSL build path. The provider fails closed if WSL, the
+  command tools, or their native libraries are unavailable.
 
 ## Later phases
 
-Phases 8–22 are not started. The exact intended order is embeddings; DP;
+Phase 8 is the next active phase. Phases 9–22 are not started. The exact intended order is embeddings; DP;
 FAISS; query protection; HE; context authorization; generation; PPRG;
 monitoring/audit; deletion; continual learning; frontend; baseline and
 research evaluation.
 
 ## Current blockers
 
-Phase 7 is blocked by the absence of a usable CP-ABE provider. Charm-Crypto
-v0.63 source installation fails on Windows, required native dependencies are
-absent, and WSL2 service access is denied. OpenABE on Ubuntu is documented as
-the next provider option but cannot be installed until WSL2 access is restored.
+No active implementation blocker is recorded. OpenABE deployment requires WSL
+Ubuntu and its native build dependencies; an unavailable provider fails closed
+and prevents CP-ABE envelope operations.
 
 ## Known bugs
 
@@ -178,10 +174,11 @@ without its external prerequisites.
 
 ## Last verified commit
 
-The current Git checkpoint records the verified AES-GCM implementation,
-CP-ABE blocker, documentation, and storage test.
+The current Git checkpoint records the verified real OpenABE CP-ABE envelope
+implementation, documentation, and Phase 7 tests.
 
 ## Last verified test status
 
-39 project-level tests passed on 2026-08-24 with
-`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1`.
+44 project-level tests passed on 2026-08-24 with
+`PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` and
+`HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.

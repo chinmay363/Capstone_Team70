@@ -50,16 +50,20 @@ file path, normally under ignored `var/`. Do not create or commit a root-key
 file manually. A production deployment must replace this provider with a KMS
 or HSM-backed implementation.
 
-Phase 7 requires a maintained CP-ABE Python binding or an approved external
-CP-ABE service. The current Windows/Python 3.12 environment has no installed
-`charm`, `openabe`, `pyopenabe`, or `abe` module, and the package index did
-not provide `charm-crypto`. Do not replace this requirement with a no-op or
-KMA-only wrapper.
+Phase 7 uses a real OpenABE CP-ABE command provider in WSL Ubuntu. Configure
+the absolute WSL build path before running its integration tests:
 
-Charm-Crypto v0.63 was then evaluated from official source. Its Windows build
-failed during metadata generation with `WinError 2` while updating
-`charm/config.py`; the host also lacks `make`, `flex`, `bison`, and detectable
-PBC/GMP/OpenSSL development packages. WSL2 is currently inaccessible with
-`Wsl/EnumerateDistros/Service/E_ACCESS_DENIED`. Once service access is
-restored, install Ubuntu and build OpenABE with its documented dependencies;
-OpenABE provides CP-ABE operations and remains the next real-provider option.
+```powershell
+$env:HP_RAG_OPENABE_ROOT='/home/<user>/hp-rag-provider-build/openabe'
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
+python -m pytest -q tests/test_openabe_envelope.py
+```
+
+The provider invokes `oabe_setup`, `oabe_keygen`, `oabe_enc`, and `oabe_dec`.
+Build OpenABE with its documented Ubuntu dependencies. The verified Ubuntu
+24.04 build used a local x86_64 RELIC configuration, an upstream compatibility
+adjustment to RELIC's BLAKE reference-type alignment, and compile-local
+standard C++ header injection for older OpenABE sources. Run OpenABE's own
+test suite and the HP-RAG integration tests after every rebuild. Store the
+authority directory in the WSL Linux filesystem, never in the application
+database or repository.

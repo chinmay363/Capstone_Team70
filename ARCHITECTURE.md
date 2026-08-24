@@ -15,14 +15,14 @@ detection and a separate configurable sensitivity classifier. A
 configuration-selected dataset adapter registry currently supplies an Enron
 adapter. Ingestion now normalizes, chunks, classifies, and assigns each chunk
 its own resource attributes and policy before persistent storage. Each
-prepared chunk is now encrypted with AES-GCM under a unique KMA-managed DEK;
-only ciphertext and non-content authorization metadata enter the encrypted
-chunk repository. CP-ABE protection of each DEK is blocked by a missing
-compatible provider, so the full envelope-encryption layer remains incomplete.
-Charm-Crypto v0.63 could not complete metadata generation on the current
-Windows environment; WSL2 service access is also denied. The original OpenABE
-option remains the next provider path under Ubuntu rather than a completed
-provider switch.
+prepared chunk is encrypted with AES-GCM under a unique KMA-managed DEK. The
+DEK is separately protected with OpenABE CP-ABE under the resource access
+policy; only the AES-GCM ciphertext, nonce, non-content authorization metadata,
+and OpenABE ciphertext enter the encrypted chunk repository. OpenABE authority
+master material and issued attribute keys remain in a protected WSL Linux
+directory, not the application database. KMA validates an allow decision and
+key lifecycle before the provider issues or reuses an attribute-key reference.
+The provider boundary remains replaceable.
 Differential privacy, FAISS, CKKS/HE, generation, monitoring, audit,
 deletion, continual learning, HTTP API, and frontend implementation remain
 pending.
@@ -36,10 +36,10 @@ it is not a security control.
 
 ```text
 Dataset adapter -> ingestion/chunking -> classification -> policy assignment
-    -> KMA + encryption -> embeddings -> DP -> ANN index -> HE references
+    -> KMA + AES-GCM encryption + CP-ABE DEK envelope -> embeddings -> DP -> ANN index -> HE references
 
 Client -> IAM -> PIP -> PDP -> PEP -> ANN candidates -> HE refinement
-    -> policy filtering -> KMA release -> context reconstruction -> LLM -> PPRG
+    -> policy filtering -> KMA authorization -> CP-ABE DEK recovery -> AES-GCM context reconstruction -> LLM -> PPRG
 
 Monitoring and audit observe each boundary. Deletion removes all controlled
 representations and records verifiable evidence.

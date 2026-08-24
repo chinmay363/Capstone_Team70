@@ -8,8 +8,9 @@ from hp_rag.encryption.storage import (
     InMemoryEncryptedChunkRepository,
     ProtectedChunkMetadata,
 )
+from hp_rag.encryption.openabe import OpenABECommandProvider
 
 __all__ = [
     "EncryptedChunkRecord", "EncryptedChunkRepository", "EncryptedChunkStorageService",
-    "FileEncryptedChunkRepository", "InMemoryEncryptedChunkRepository", "ProtectedChunkMetadata",
+    "FileEncryptedChunkRepository", "InMemoryEncryptedChunkRepository", "OpenABECommandProvider", "ProtectedChunkMetadata",
 ]

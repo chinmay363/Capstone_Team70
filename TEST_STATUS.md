@@ -17,12 +17,15 @@
   independently assigned per-chunk policies)
 - Encrypted storage tests: 4 passed on 2026-08-24 (no plaintext record,
   PDP-gated decryption, authenticated tamper failure, and file persistence)
-- CP-ABE provider verification: blocked; Charm-Crypto v0.63 build failed
-  before import/testing and WSL2/OpenABE access is unavailable
+- Real OpenABE CP-ABE envelope tests: 5 passed on 2026-08-24 (authority
+  setup material, authorized recovery, unauthorized denial, AES-GCM envelope
+  round trip, independent DEKs, KMA authorization, and revoked/destroyed
+  key blocking)
 - Retrieval tests: legacy baseline has no project-level test suite
 - Deletion tests: not implemented
 - Frontend tests: frontend not implemented
 
-Last run: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest` on 2026-08-24
-— 39 passed in 0.30 seconds. `python -m compileall -q hp_rag tests` and
-`python -m hp_rag` also passed.
+Last run: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe python -m pytest` on 2026-08-24
+— 44 passed in 8.83 seconds. `python -m compileall -q hp_rag tests` and
+`python -m hp_rag` also passed. The real-provider tests deliberately skip
+when `HP_RAG_OPENABE_ROOT` is not configured; no mock substitutes for them.

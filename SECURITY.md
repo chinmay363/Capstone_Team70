@@ -8,8 +8,9 @@ environment validation, typed failure classes, and signed bearer-token IAM.
 token subject is resolved through the current user repository; inactive and
 unknown identities are denied. IAM returns identity attributes only.
 PIP/PDP/PEP and a prototype KMA/key hierarchy are active. AES-GCM encrypted
-chunk storage is implemented with per-chunk DEKs and metadata AAD. CP-ABE,
-TLS enforcement, and tamper-evident audit implementation are not active.
+chunk storage is implemented with per-chunk DEKs and metadata AAD. OpenABE
+CP-ABE protects the DEK envelope when the WSL provider is configured. TLS
+enforcement and tamper-evident audit implementation are not active.
 
 ## Threat model
 
@@ -37,9 +38,10 @@ stub interfaces as working protections.
   protected-key record. Key lifecycle states prevent release after revocation
   or destruction.
 - AES-GCM encrypts each chunk under a unique random DEK after KMA-gated
-  release. The repository persists ciphertext, nonce, and non-content
-  resource metadata only. Full envelope encryption remains incomplete because
-  a CP-ABE provider is unavailable to protect the DEK by resource policy.
+  release. OpenABE CP-ABE protects that DEK under the chunk access policy.
+  The repository persists ciphertext, nonce, non-content resource metadata,
+  and the CP-ABE ciphertext only. Direct KMA decryption is rejected for an
+  ABE-enveloped chunk; KMA must first authorize attribute-key material.
 - Audit will minimize protected content and maintain a hash chain.
 - Networked production deployment will require TLS and authenticated service
   channels. Local development startup does not provide TLS.
@@ -49,14 +51,12 @@ stub interfaces as working protections.
 The `LocalFileMasterKeyProvider` stores a development root key on local disk;
 it is not an HSM, cloud KMS, or production key-custody solution. It attempts
 POSIX-style owner-only file permissions, but Windows ACL enforcement remains a
-deployment responsibility. CP-ABE DEK protection is not implemented. The
-current root-key wrapping is not an ABE substitute.
-
-Charm-Crypto was evaluated from the official `v0.63` source tag but failed in
-Windows metadata generation before it could build native components. The
-current host also lacks its native PBC/GMP/OpenSSL development dependencies.
-WSL2 service access is denied, preventing the planned Ubuntu/OpenABE path. No
-provider selection or cryptographic security claim has changed as a result.
+deployment responsibility. The OpenABE provider is a research-prototype
+integration, not an HSM or a production key-custody solution. It requires WSL
+Ubuntu, a verified OpenABE build, and a protected Linux authority directory.
+Its CP-ABE authority master secret is not stored in the normal application
+database. OpenABE is AGPL-3.0; production use requires an appropriate license
+and deployment review.
 
 Plaintext is currently permitted only in the local, trusted in-memory
 preparation path. It is normalized, chunked, classified, and policy-assigned

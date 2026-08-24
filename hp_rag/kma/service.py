@@ -57,6 +57,11 @@ class KeyManagementService(KeyManagementProvider):
         self._require_release_authorization(record, decision)
         return self._unwrap(record)
 
+    def authorize_key_access(self, key_id: str, decision: PolicyDecision) -> None:
+        """Validate KMA lifecycle and policy authorization without releasing a DEK."""
+        record = self._keys.get(key_id)
+        self._require_release_authorization(record, decision)
+
     def rotate_key(self, key_id: str, decision: PolicyDecision) -> EncryptionKey:
         record = self._keys.get(key_id)
         self._require_release_authorization(record, decision)

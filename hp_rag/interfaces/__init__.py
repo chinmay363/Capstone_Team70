@@ -1,6 +1,7 @@
 """Provider contracts that preserve HP-RAG subsystem boundaries."""
 
 from hp_rag.interfaces.providers import (
+    AttributeBasedEncryptionProvider,
     AuthenticationProvider,
     AuditRepository,
     DatasetAdapter,
@@ -15,6 +16,6 @@ from hp_rag.interfaces.providers import (
 
 __all__ = [
     "AuthenticationProvider", "AuditRepository", "DatasetAdapter",
-    "DifferentialPrivacyProvider", "EmbeddingProvider", "EncryptionProvider",
+    "AttributeBasedEncryptionProvider", "DifferentialPrivacyProvider", "EmbeddingProvider", "EncryptionProvider",
     "HomomorphicEncryptionProvider", "KeyManagementProvider", "LLMProvider", "PolicyEngine",
 ]
