@@ -30,8 +30,17 @@ unencrypted local storage.
   PII and reflected source labels, blocks secrets and extraction-style output,
   then runs the output-DP release gate. Privacy failures expose neither raw
   output, citations, secret values, nor debug data.
+- Security-relevant activity is recorded through structured audit events, not
+  ad hoc print logging. Actors and resources are HMAC pseudonyms; allowed
+  metadata is limited to correlation, policy, outcome, count, version, and
+  non-content error-type fields. Audit persistence rejects plaintext chunks,
+  prompts, responses, credentials, DEKs, ABE/KMA secrets, master keys, and raw
+  embeddings/vectors. Canonical SHA-256 hash chaining detects mutation before
+  a later append or read, and audit reads themselves require IAM plus PEP
+  authorization and are recorded.
 
 The local file root key and in-process capability boundary are prototype
-controls, not an HSM, KMS, or cross-process security boundary. OpenABE, MinIO,
-and Ollama production deployment still require TLS, secret-provider, service
-identity, authorization, and operational review.
+controls, not an HSM, KMS, cross-process security boundary, or immutable audit
+ledger. OpenABE, MinIO, and Ollama production deployment still require TLS,
+secret-provider, service identity, authorization, protected audit retention,
+and operational review.

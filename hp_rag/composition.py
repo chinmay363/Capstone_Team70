@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hp_rag.config.settings import Settings
+from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepository, MonitoringService, ObservabilityService
 from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
@@ -29,6 +30,7 @@ class RuntimeSecrets:
     query_reference_key: bytes
     minio_access_key: str | None = None
     minio_secret_key: str | None = None
+    audit_pseudonymization_key: bytes | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +47,7 @@ class ProtectedRuntime:
     context_reconstruction: ContextReconstructionService
     response_privacy: ResponsePrivacyService
     generation: GenerationService
+    observability: ObservabilityService
 
 
 class ProtectedRuntimeFactory:
@@ -71,14 +74,19 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires configured Ollama embedding and generation models.")
         if settings.dp_output_epsilon > settings.dp_output_budget_epsilon:
             raise ConfigurationError("Protected runtime output privacy budget must fund one output operation.")
+        if not secrets.audit_pseudonymization_key:
+            raise ConfigurationError("Protected runtime requires an injected audit pseudonymization key.")
         if policies is None:
             raise ConfigurationError("Protected runtime requires an injected assigned-policy repository.")
+        audit = AuditService(AuditIntegrityService(FileAuditRepository(settings.audit_log_path)), secrets.audit_pseudonymization_key)
+        observability = ObservabilityService(audit, MonitoringService())
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
-        pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants)
+        pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants, observability)
         kma = KeyManagementService(
             LocalFileMasterKeyProvider(settings.storage_root / "kma" / "master.key"),
             protected_keys,
             grants,
+            observability,
         )
         abe = OpenABECommandProvider(
             settings.openabe_root,
@@ -95,10 +103,12 @@ class ProtectedRuntimeFactory:
             abe,
             CPABEPolicyTranslator(),
             protected_mode=True,
+            observability=observability,
         )
         iam = IAMService(
             users,
             HMACTokenCodec(secrets.iam_signing_key, settings.iam_token_issuer, settings.iam_token_ttl),
+            observability,
         )
         embeddings = EmbeddingService(
             OllamaEmbeddingProvider(settings.ollama_base_url, settings.embedding_model, settings.embedding_dimension)
@@ -120,7 +130,7 @@ class ProtectedRuntimeFactory:
                     settings.dp_embedding_budget_epsilon,
                     delta_limit=0.0,
                 ),
-            )),
+            ), observability),
             adaptive,
             attestor,
         )
@@ -132,8 +142,9 @@ class ProtectedRuntimeFactory:
             QueryProtectionService(secrets.query_reference_key),
             index,
             TenSEALCKKSProvider(dimension),
+            observability,
         )
-        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies)
+        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies, observability)
         response_privacy = ResponsePrivacyService(
             OpenDPOutputPrivacyProvider(),
             PrivacyBudgetManager((
@@ -143,19 +154,21 @@ class ProtectedRuntimeFactory:
                     settings.dp_output_budget_epsilon,
                     delta_limit=0.0,
                 ),
-            )),
+            ), observability),
             OutputPrivacyConfiguration(
                 settings.dp_output_epsilon,
                 settings.output_privacy_max_iterations,
                 settings.output_privacy_max_response_characters,
             ),
+            observability=observability,
         )
         generation = GenerationService(
             context_reconstruction,
             OllamaLLMProvider(settings.ollama_base_url, settings.ollama_model),
             response_privacy,
+            observability,
         )
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation)
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, observability)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

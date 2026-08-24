@@ -28,3 +28,10 @@ the configured output epsilon recorded in the resulting privacy operation. An
 abstention returns no citations. This is not a claim that arbitrary generated
 natural-language content is itself semantically differentially private; PPRG
 and the Phase 13 authorization boundary remain the disclosure controls.
+
+Phase 16 audit and monitoring do not persist response text, generated context,
+raw query text, document plaintext, credentials, DEKs, master/ABE secrets, or
+raw embeddings. Audit correlation uses an injected-key HMAC pseudonym for
+actors and resources; monitoring retains only aggregate service/event and
+failure counts. Privacy-budget events record budget scope, operation reference,
+epsilon/delta, and outcome without retaining protected payloads.

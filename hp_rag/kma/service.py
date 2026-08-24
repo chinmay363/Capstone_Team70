@@ -15,6 +15,7 @@ from hp_rag.domain.models import (
     KeyMetadata,
     KeyVersion,
 )
+from hp_rag.audit import ObservabilityService
 from hp_rag.exceptions import AuthorizationDeniedError, KeyManagementError, KeyUnavailableError
 from hp_rag.interfaces.providers import KeyManagementProvider
 from hp_rag.kma.master_keys import MasterKeyProvider
@@ -37,10 +38,12 @@ class KeyManagementService(KeyManagementProvider):
         master_keys: MasterKeyProvider,
         keys: ProtectedKeyRepository,
         grant_issuer: AuthorizationGrantIssuer,
+        observability: ObservabilityService | None = None,
     ):
         self._master_keys = master_keys
         self._keys = keys
         self._grant_issuer = grant_issuer
+        self._observability = observability
 
     def create_chunk_key(self, chunk: DocumentChunk, policy_id: str) -> EncryptionKey:
         if not policy_id:
@@ -56,17 +59,30 @@ class KeyManagementService(KeyManagementProvider):
         )
         record = self._wrap(metadata, secrets.token_bytes(self._dek_size))
         self._keys.create(record)
+        self._record("KEY_CREATED", "success", resource_id=chunk.chunk_id, metadata={"policy_id": policy_id, "version": 1})
         return record.as_encryption_key()
 
     def release_key(self, key_id: str, authorization: AuthorizationGrant) -> bytes:
-        record = self._keys.get(key_id)
-        self._require_release_authorization(record, authorization)
-        return self._unwrap(record)
+        try:
+            record = self._keys.get(key_id)
+            self._require_release_authorization(record, authorization)
+            dek = self._unwrap(record)
+        except Exception as exc:
+            self._record("KEY_REQUEST", "failure", actor_id=getattr(authorization, "subject_id", None), error_type=type(exc).__name__)
+            raise
+        self._record("KEY_REQUEST", "success", actor_id=authorization.subject_id, resource_id=record.metadata.resource_id, metadata={"policy_id": authorization.policy_id})
+        self._record("KEY_RELEASE", "success", actor_id=authorization.subject_id, resource_id=record.metadata.resource_id, metadata={"policy_id": authorization.policy_id})
+        return dek
 
     def authorize_key_access(self, key_id: str, authorization: AuthorizationGrant) -> None:
         """Validate KMA lifecycle and policy authorization without releasing a DEK."""
-        record = self._keys.get(key_id)
-        self._require_release_authorization(record, authorization)
+        try:
+            record = self._keys.get(key_id)
+            self._require_release_authorization(record, authorization)
+        except Exception as exc:
+            self._record("KEY_REQUEST", "failure", actor_id=getattr(authorization, "subject_id", None), error_type=type(exc).__name__)
+            raise
+        self._record("KEY_REQUEST", "success", actor_id=authorization.subject_id, resource_id=record.metadata.resource_id, metadata={"policy_id": authorization.policy_id})
 
     def rotate_key(self, key_id: str, authorization: AuthorizationGrant) -> EncryptionKey:
         record = self._keys.get(key_id)
@@ -79,6 +95,7 @@ class KeyManagementService(KeyManagementProvider):
         )
         rotated = self._wrap(metadata, dek)
         self._keys.replace(rotated)
+        self._record("KEY_ROTATION", "success", actor_id=authorization.subject_id, resource_id=record.metadata.resource_id, metadata={"policy_id": authorization.policy_id, "version": version})
         return rotated.as_encryption_key()
 
     def revoke_key(self, key_id: str, reason: str) -> None:
@@ -91,6 +108,7 @@ class KeyManagementService(KeyManagementProvider):
             version=replace(record.metadata.version, revoked_at=datetime.now(timezone.utc)),
         )
         self._keys.replace(replace(record, metadata=metadata))
+        self._record("KEY_REVOCATION", "success", resource_id=record.metadata.resource_id, metadata={"action": "revoked", "version": record.metadata.version.version})
 
     def destroy_key(self, key_id: str, reason: str) -> None:
         if not reason.strip():
@@ -102,6 +120,23 @@ class KeyManagementService(KeyManagementProvider):
             version=replace(record.metadata.version, revoked_at=datetime.now(timezone.utc)),
         )
         self._keys.replace(replace(record, metadata=metadata, nonce=None, wrapped_dek=None))
+        self._record("KEY_DESTRUCTION", "success", resource_id=record.metadata.resource_id, metadata={"action": "destroyed", "version": record.metadata.version.version})
+
+    def _record(
+        self,
+        event_type: str,
+        outcome: str,
+        *,
+        actor_id: str | None = None,
+        resource_id: str | None = None,
+        metadata: dict[str, str | int] | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        if self._observability is not None:
+            details = dict(metadata or {})
+            if error_type:
+                details["error_type"] = error_type
+            self._observability.record(event_type, service="kma", outcome=outcome, actor_id=actor_id, resource_id=resource_id, metadata=details)
 
     def _wrap(self, metadata: KeyMetadata, dek: bytes) -> ProtectedKeyRecord:
         root_key_version, root_key = self._master_keys.current_key()

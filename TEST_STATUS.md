@@ -7,7 +7,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows result: **96 passed, 8 skipped**.
+Windows result: **102 passed, 8 skipped**.
 
 - Unit/component coverage: domain/configuration, IAM, PIP/PDP/PEP, KMA,
   classification, dataset adaptation, ingestion, encrypted storage, OpenDP,
@@ -30,6 +30,13 @@ Windows result: **96 passed, 8 skipped**.
   citation validation, separate output-budget exhaustion, maximum iteration
   enforcement, actual OpenDP randomized-response accounting, and protected
   generation integration before response return.
+- Phase 16 audit/monitoring coverage: metadata allow-list rejection,
+  HMAC pseudonymization, canonical hash-chain verification and tamper
+  detection, refusal to append to a tampered chain, separate aggregate
+  monitoring, IAM/PEP/KMA/storage/privacy event coverage, auditable failed
+  storage operations without plaintext, privacy-budget success/exhaustion, and
+  IAM/PEP-authorized/audited audit reads. Focused affected-path result:
+  **35 passed**.
 - OpenABE host-dispatch tests verify Windows → `wsl.exe` and Linux/WSL → native
   `bash`. The real Ubuntu/WSL OpenABE suite passed: **5 passed** with
   `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.
@@ -43,6 +50,11 @@ Windows result: **96 passed, 8 skipped**.
   `/api/generate` returned a nonempty response; no model was downloaded or
   changed. The Phase 15 rerun also exercised PPRG and the OpenDP
   release/abstain gate: **1 passed**.
+- Phase 16 reran the real Windows-host Ollama generation/PPRG smoke against
+  the existing `llama3.2:1b` service: **1 passed**. The live MinIO repository
+  was not changed in Phase 16; its prior encrypted-record verification remains
+  **1 passed**. The current shell has no MinIO test credentials and cannot
+  access the Docker daemon, so a redundant MinIO rerun was not attempted.
 - Real MinIO integration: **1 passed** against the live Windows local MinIO
   container. The opt-in test writes and reads an encrypted record, preserves
   ciphertext/metadata and the opaque CP-ABE DEK, and rejects plaintext chunk,

@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 15 — privacy-preserving response generation and output privacy
-Current Status: Phases 7–15 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
+Current Phase: 16 — monitoring and audit
+Current Status: Phases 7–16 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review the Phase 15 checkpoint. Phase 16 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 16 checkpoint. Phase 17 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -157,10 +157,40 @@ Status: IMPLEMENTED.
   the OpenDP output release gate using the existing `llama3.2:1b` model:
   **1 passed**.
 
+### Phase 16 — monitoring and audit
+
+Status: IMPLEMENTED.
+
+- `AuditService` admits only structured, privacy-minimized scalar metadata and
+  HMAC-pseudonymizes actors and resource identifiers. It rejects content,
+  prompts, responses, credentials, DEKs, key material, embeddings, vectors,
+  and other secret-bearing fields before persistence.
+- `AuditIntegrityService` appends canonical SHA-256 hash-chain records to the
+  configured audit repository. It validates the entire existing chain before
+  each append and before an audit read; modification is detectable but the
+  local file repository is not claimed immutable.
+- `ObservabilityService` writes durable audit evidence first and keeps separate
+  non-content operational counters. Protected composition injects it into IAM,
+  PIP/PDP/PEP enforcement, KMA lifecycle operations, encrypted storage,
+  retrieval/context reconstruction, output-DP budgets/PPRG, and generation.
+- Events cover identity success/failure, authorization allows/denials, KMA key
+  creation/request/release/rotation/revocation/destruction, encrypted ingest/
+  decrypt, retrieval and reconstruction outcomes, output controls and DP
+  budget consumption/blocking, generation outcomes, and storage/provider
+  failures. KMA lifecycle revocation/destruction supplies the available
+  deletion/unlearning-related evidence.
+- `AuditAccessService` uses the existing IAM and PEP boundary for audit reads,
+  verifies the chain, and records the read itself; it does not create an
+  unauthenticated audit-data path.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **96 passed, 8 skipped**.
+  **102 passed, 8 skipped**.
+- Phase 16 audit/monitoring focused tests plus affected protected-path tests:
+  **35 passed**.
+- Windows real Ollama PPRG/generation smoke rerun after Phase 16: **1 passed**
+  with the existing `llama3.2:1b` model.
 - Windows real MinIO integration: `tests/test_minio_integration.py`: 1 passed.
 - Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
 - Phase 13–15 context, generation, PPRG, and output-privacy tests: 24 passed,
@@ -176,9 +206,9 @@ Status: IMPLEMENTED.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- There is no HTTP API, audit-chain, deletion, or frontend phase. Output DP is
+- There is no HTTP API, full deletion workflow, or frontend phase. Output DP is
   limited to the documented randomized release/abstain decision and cannot
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 16 has not been started and remains out of scope for this checkpoint.
+Phase 16 is complete. Phase 17 has not been started and remains out of scope.

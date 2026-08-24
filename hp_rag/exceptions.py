@@ -45,6 +45,10 @@ class OutputPrivacyError(HPRAGError):
     """Raised when generated text cannot safely pass output privacy controls."""
 
 
+class AuditIntegrityError(HPRAGError):
+    """Raised when privacy-minimized audit evidence cannot be safely recorded or verified."""
+
+
 class DatasetError(HPRAGError):
     """Raised when a configured dataset cannot be read or normalized."""
 

@@ -28,6 +28,7 @@ from hp_rag.domain.models import (
     SensitivityClassification,
     SensitivityLevel,
 )
+from hp_rag.audit import ObservabilityService
 from hp_rag.exceptions import EncryptionError, ResourceNotFoundError
 from hp_rag.interfaces.providers import AttributeBasedEncryptionProvider
 from hp_rag.kma.service import KeyManagementService
@@ -359,12 +360,14 @@ class EncryptedChunkStorageService:
         abe_provider: AttributeBasedEncryptionProvider | None = None,
         cpabe_translator: CPABEPolicyTranslator | None = None,
         protected_mode: bool = False,
+        observability: ObservabilityService | None = None,
     ):
         self._kma = kma
         self._repository = repository
         self._abe_provider = abe_provider
         self._cpabe_translator = cpabe_translator
         self._protected_mode = protected_mode
+        self._observability = observability
         if protected_mode and (abe_provider is None or cpabe_translator is None):
             raise EncryptionError("Protected HP-RAG storage requires real CP-ABE provider and policy translator.")
 
@@ -373,33 +376,35 @@ class EncryptedChunkStorageService:
         chunk: DocumentChunk,
         authorization: AuthorizationGrant,
     ) -> EncryptedChunkRecord:
-        if not chunk.access_policy_id:
-            raise EncryptionError("Chunk policy assignment is required before encryption.")
-        if self._abe_provider is not None and self._cpabe_translator is None:
-            raise EncryptionError("A CP-ABE policy translator is required when an ABE provider is configured.")
-        key = self._kma.create_chunk_key(chunk, chunk.access_policy_id)
-        dek = self._kma.release_key(key.metadata.key_id, authorization)
-        metadata = ProtectedChunkMetadata.from_chunk(
-            chunk,
-            key.metadata.key_id,
-            key.metadata.version.version,
-        )
-        nonce = secrets.token_bytes(12)
         try:
+            if not chunk.access_policy_id:
+                raise EncryptionError("Chunk policy assignment is required before encryption.")
+            if self._abe_provider is not None and self._cpabe_translator is None:
+                raise EncryptionError("A CP-ABE policy translator is required when an ABE provider is configured.")
+            key = self._kma.create_chunk_key(chunk, chunk.access_policy_id)
+            dek = self._kma.release_key(key.metadata.key_id, authorization)
+            metadata = ProtectedChunkMetadata.from_chunk(
+                chunk,
+                key.metadata.key_id,
+                key.metadata.version.version,
+            )
+            nonce = secrets.token_bytes(12)
             ciphertext = AESGCM(dek).encrypt(nonce, chunk.content.encode("utf-8"), self._aad(metadata))
+            abe_policy = self._cpabe_translator.expression_for(chunk) if self._cpabe_translator is not None else None
+            protected_dek = self._abe_provider.protect_dek(dek, abe_policy) if self._abe_provider is not None else None
+            record = EncryptedChunkRecord(
+                metadata=metadata,
+                nonce=nonce,
+                ciphertext=ciphertext,
+                abe_protected_dek=protected_dek,
+                abe_policy=abe_policy,
+                abe_provider=(type(self._abe_provider).__name__ if self._abe_provider is not None else None),
+            )
+            self._repository.create(record)
         except Exception as exc:
-            raise EncryptionError("Chunk encryption failed.") from exc
-        abe_policy = self._cpabe_translator.expression_for(chunk) if self._cpabe_translator is not None else None
-        protected_dek = self._abe_provider.protect_dek(dek, abe_policy) if self._abe_provider is not None else None
-        record = EncryptedChunkRecord(
-            metadata=metadata,
-            nonce=nonce,
-            ciphertext=ciphertext,
-            abe_protected_dek=protected_dek,
-            abe_policy=abe_policy,
-            abe_provider=(type(self._abe_provider).__name__ if self._abe_provider is not None else None),
-        )
-        self._repository.create(record)
+            self._record("DOCUMENT_INGESTED", "failure", actor_id=getattr(authorization, "subject_id", None), resource_id=chunk.chunk_id, error_type=type(exc).__name__)
+            raise
+        self._record("DOCUMENT_INGESTED", "success", resource_id=chunk.chunk_id, metadata={"dataset": chunk.dataset, "policy_id": chunk.access_policy_id, "version": chunk.version})
         return record
 
     def decrypt(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
@@ -419,12 +424,35 @@ class EncryptedChunkStorageService:
 
     def decrypt_authorized(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
         """Decrypt after a PEP grant, selecting the record's required envelope path."""
-        record = self._repository.get(chunk_id)
-        if record.abe_protected_dek is not None:
-            return self._decrypt_with_attributes(record, authorization)
-        if self._protected_mode:
-            raise EncryptionError("Protected HP-RAG records require a CP-ABE-protected DEK envelope.")
-        return self._decrypt_without_abe(record, authorization)
+        try:
+            record = self._repository.get(chunk_id)
+            if record.abe_protected_dek is not None:
+                chunk = self._decrypt_with_attributes(record, authorization)
+            elif self._protected_mode:
+                raise EncryptionError("Protected HP-RAG records require a CP-ABE-protected DEK envelope.")
+            else:
+                chunk = self._decrypt_without_abe(record, authorization)
+        except Exception as exc:
+            self._record("CONTEXT_DECRYPTED", "failure", actor_id=getattr(authorization, "subject_id", None), resource_id=chunk_id, error_type=type(exc).__name__)
+            raise
+        self._record("CONTEXT_DECRYPTED", "success", actor_id=authorization.subject_id, resource_id=chunk.chunk_id, metadata={"dataset": chunk.dataset, "policy_id": authorization.policy_id, "version": chunk.version})
+        return chunk
+
+    def _record(
+        self,
+        event_type: str,
+        outcome: str,
+        *,
+        actor_id: str | None = None,
+        resource_id: str | None = None,
+        metadata: dict[str, str | int | None] | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        if self._observability is not None:
+            details = dict(metadata or {})
+            if error_type:
+                details["error_type"] = error_type
+            self._observability.record(event_type, service="storage", outcome=outcome, actor_id=actor_id, resource_id=resource_id, metadata=details)
 
     def _decrypt_without_abe(self, record: EncryptedChunkRecord, authorization: AuthorizationGrant) -> DocumentChunk:
         dek = self._kma.release_key(record.metadata.encryption_key_id, authorization)

@@ -6,6 +6,7 @@ from dataclasses import dataclass, replace
 from typing import Sequence
 
 from hp_rag.domain.models import DocumentChunk, RetrievalRequest
+from hp_rag.audit import ObservabilityService
 from hp_rag.encryption import EncryptedChunkStorageService
 from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ResourceNotFoundError
 from hp_rag.identity import IAMService
@@ -37,12 +38,14 @@ class ContextReconstructionService:
         pep: PolicyEnforcementPoint,
         storage: EncryptedChunkStorageService,
         policies: PolicyRepository,
+        observability: ObservabilityService | None = None,
     ) -> None:
         self._iam = iam
         self._retrieval = retrieval
         self._pep = pep
         self._storage = storage
         self._policies = policies
+        self._observability = observability
 
     def retrieve_and_reconstruct(
         self,
@@ -51,9 +54,13 @@ class ContextReconstructionService:
         query_vector: Sequence[float],
     ) -> ContextReconstructionResult:
         """Run protected retrieval before reconstructing minimal authorized context."""
-        authenticated_request = self._authenticated_request(request, credential)
-        retrieval = self._retrieval.retrieve(authenticated_request, query_vector)
-        return self._reconstruct_authenticated(authenticated_request, retrieval)
+        try:
+            authenticated_request = self._authenticated_request(request, credential)
+            retrieval = self._retrieval.retrieve(authenticated_request, query_vector)
+            return self._reconstruct_authenticated(authenticated_request, retrieval)
+        except Exception as exc:
+            self._record_failure(request, type(exc).__name__)
+            raise
 
     def reconstruct(
         self,
@@ -62,9 +69,13 @@ class ContextReconstructionService:
         retrieval: ProtectedRetrieval,
     ) -> ContextReconstructionResult:
         """Reconstruct context from a previously completed protected retrieval."""
-        authenticated_request = self._authenticated_request(request, credential)
-        self._validate_retrieval_binding(authenticated_request, retrieval)
-        return self._reconstruct_authenticated(authenticated_request, retrieval)
+        try:
+            authenticated_request = self._authenticated_request(request, credential)
+            self._validate_retrieval_binding(authenticated_request, retrieval)
+            return self._reconstruct_authenticated(authenticated_request, retrieval)
+        except Exception as exc:
+            self._record_failure(request, type(exc).__name__)
+            raise
 
     def _reconstruct_authenticated(
         self,
@@ -73,7 +84,7 @@ class ContextReconstructionService:
     ) -> ContextReconstructionResult:
         chunks: list[DocumentChunk] = []
         seen_chunk_ids: set[str] = set()
-        request_attributes = {"dataset": request.dataset, "purpose": request.purpose}
+        request_attributes = {"dataset": request.dataset, "purpose": request.purpose, "request_id": request.request_id}
         for candidate in retrieval.refined_candidates:
             if candidate.chunk_id in seen_chunk_ids:
                 continue
@@ -81,22 +92,59 @@ class ContextReconstructionService:
             try:
                 resource = self._storage.authorization_resource(candidate.chunk_id)
             except ResourceNotFoundError:
+                self._record_denial(request, candidate.chunk_id, "ResourceNotFoundError")
                 continue
             if not resource.access_policy_id:
+                self._record_denial(request, resource.chunk_id, "MissingPolicyAssignment")
                 continue
             policy = self._policies.get(resource.access_policy_id)
             if policy is None:
+                self._record_denial(request, resource.chunk_id, "MissingPolicy")
                 continue
             try:
                 authorization = self._pep.authorize(request.user, resource, request_attributes, policy)
             except AuthorizationDeniedError:
                 continue
             chunks.append(self._storage.decrypt_authorized(candidate.chunk_id, authorization))
+        self._record(request, len(chunks), len(retrieval.refined_candidates))
         return ContextReconstructionResult(
             request_id=request.request_id,
             authorized_chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
             chunks=tuple(chunks),
         )
+
+    def _record(self, request: RetrievalRequest, authorized_count: int, refined_count: int) -> None:
+        if self._observability is not None:
+            self._observability.record(
+                "DOCUMENT_ACCESSED",
+                service="context_reconstruction",
+                outcome="success",
+                actor_id=request.user.user_id,
+                resource_id=request.request_id,
+                metadata={"request_id": request.request_id, "dataset": request.dataset, "purpose": request.purpose, "authorized_count": authorized_count, "refined_count": refined_count},
+            )
+
+    def _record_failure(self, request: RetrievalRequest, error_type: str) -> None:
+        if self._observability is not None:
+            self._observability.record(
+                "CONTEXT_RECONSTRUCTION",
+                service="context_reconstruction",
+                outcome="failure",
+                actor_id=request.user.user_id,
+                resource_id=request.request_id,
+                metadata={"request_id": request.request_id, "dataset": request.dataset, "purpose": request.purpose, "error_type": error_type},
+            )
+
+    def _record_denial(self, request: RetrievalRequest, resource_id: str, error_type: str) -> None:
+        if self._observability is not None:
+            self._observability.record(
+                "AUTHORIZATION_DENIED",
+                service="context_reconstruction",
+                outcome="denied",
+                actor_id=request.user.user_id,
+                resource_id=resource_id,
+                metadata={"request_id": request.request_id, "dataset": request.dataset, "purpose": request.purpose, "error_type": error_type},
+            )
 
     def _authenticated_request(self, request: RetrievalRequest, credential: str) -> RetrievalRequest:
         authenticated = self._iam.authenticate(credential)

@@ -7,7 +7,8 @@ import re
 from typing import Sequence
 
 from hp_rag.classification.pii import EntityPIIDetector, PIIDetectionAggregator, RegexPIIDetector
-from hp_rag.domain.models import ContextCitation, DocumentChunk, GenerationResult, LifecycleStatus, PrivacyBudget
+from hp_rag.audit import ObservabilityService
+from hp_rag.domain.models import ContextCitation, DocumentChunk, GenerationResult, LifecycleStatus, PrivacyBudget, PrivacyOperation
 from hp_rag.exceptions import ExternalServiceError, OutputPrivacyError, PrivacyBudgetExhaustedError
 from hp_rag.interfaces.providers import DifferentialPrivacyProvider
 from hp_rag.privacy.budgets import PrivacyBudgetManager
@@ -70,11 +71,13 @@ class ResponsePrivacyService:
         budgets: PrivacyBudgetManager,
         configuration: OutputPrivacyConfiguration,
         sanitizer: OutputSanitizer | None = None,
+        observability: ObservabilityService | None = None,
     ) -> None:
         self._provider = provider
         self._budgets = budgets
         self._configuration = configuration
         self._sanitizer = sanitizer or OutputSanitizer(configuration.max_response_characters)
+        self._observability = observability
 
     def protect(
         self,
@@ -82,20 +85,29 @@ class ResponsePrivacyService:
         authorized_context: Sequence[DocumentChunk],
         dataset: str,
     ) -> GenerationResult:
-        self._validate_authorized_provenance(result, authorized_context, dataset)
+        try:
+            self._validate_authorized_provenance(result, authorized_context, dataset)
+        except Exception as exc:
+            self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type=type(exc).__name__)
+            raise
         candidate = result.response
         for _ in range(self._configuration.max_iterations):
             review = self._sanitizer.review(candidate)
             if review.action == "block":
+                self._record("OUTPUT_BLOCKED", "blocked", result, dataset)
                 raise OutputPrivacyError("Generated response was blocked by output privacy controls.")
             if review.action == "sanitize":
                 if review.sanitized_response is None or review.sanitized_response == candidate:
+                    self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type="OutputPrivacyError")
                     raise OutputPrivacyError("Generated response could not be safely sanitized.")
                 candidate = review.sanitized_response
+                self._record("OUTPUT_SANITIZED", "success", result, dataset)
                 continue
             if review.action == "safe" and review.sanitized_response is not None:
                 return self._apply_output_dp(replace(result, response=review.sanitized_response), dataset)
+            self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type="OutputPrivacyError")
             raise OutputPrivacyError("Generated response produced an invalid output privacy review.")
+        self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type="OutputPrivacyError")
         raise OutputPrivacyError("Generated response exceeded output privacy sanitization iterations.")
 
     def _apply_output_dp(self, result: GenerationResult, dataset: str) -> GenerationResult:
@@ -103,6 +115,11 @@ class ResponsePrivacyService:
         available = self._budgets.available(budget_id)
         epsilon = self._configuration.epsilon
         if epsilon > available.epsilon_remaining:
+            self._budgets.record_blocked(
+                budget_id,
+                PrivacyOperation(f"operation:output:{result.request_id}", "opendp_output_release_gate", epsilon, 0.0),
+            )
+            self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type="PrivacyBudgetExhaustedError")
             raise PrivacyBudgetExhaustedError(f"Privacy budget {budget_id} cannot fund the output operation.")
         operation_budget = PrivacyBudget(
             budget_id=f"operation:output:{result.request_id}",
@@ -110,13 +127,37 @@ class ResponsePrivacyService:
             epsilon_limit=epsilon,
             delta_limit=0.0,
         )
-        protected, operation = self._provider.protect_output(result, operation_budget)
+        try:
+            protected, operation = self._provider.protect_output(result, operation_budget)
+        except Exception as exc:
+            self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type=type(exc).__name__)
+            raise
         if operation.epsilon != epsilon or operation.delta != 0.0:
             raise ExternalServiceError("Output privacy provider returned unexpected privacy accounting.")
         if protected.request_id != result.request_id:
             raise ExternalServiceError("Output privacy provider returned a mismatched response.")
         self._budgets.consume(budget_id, operation)
-        return replace(protected, privacy_operations=protected.privacy_operations + (operation,))
+        protected = replace(protected, privacy_operations=protected.privacy_operations + (operation,))
+        self._record("DP_APPLIED", "success", protected, dataset, action="output_release_gate")
+        return protected
+
+    def _record(
+        self,
+        event_type: str,
+        outcome: str,
+        result: GenerationResult,
+        dataset: str,
+        *,
+        action: str | None = None,
+        error_type: str | None = None,
+    ) -> None:
+        if self._observability is not None:
+            metadata: dict[str, str] = {"request_id": result.request_id, "dataset": dataset}
+            if action:
+                metadata["action"] = action
+            if error_type:
+                metadata["error_type"] = error_type
+            self._observability.record(event_type, service="response_privacy", outcome=outcome, resource_id=result.request_id, metadata=metadata)
 
     @staticmethod
     def _validate_authorized_provenance(

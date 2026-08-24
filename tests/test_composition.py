@@ -40,7 +40,13 @@ def protected_settings(tmp_path):
 
 
 def secrets() -> RuntimeSecrets:
-    return RuntimeSecrets(b"i" * 32, b"a" * 32, b"d" * 32, b"q" * 32)
+    return RuntimeSecrets(
+        b"i" * 32,
+        b"a" * 32,
+        b"d" * 32,
+        b"q" * 32,
+        audit_pseudonymization_key=b"o" * 32,
+    )
 
 
 def test_protected_mode_never_reports_foundation_ready(tmp_path) -> None:

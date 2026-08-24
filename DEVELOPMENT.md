@@ -17,6 +17,14 @@ bucket settings, and secrets injected into
 `ProtectedRuntimeFactory`. Do not place signing keys, MinIO credentials, KMA
 root keys, CP-ABE authority material, or datasets in `.env` or Git.
 
+Protected composition also requires an injected `RuntimeSecrets`
+`audit_pseudonymization_key` containing at least 32 random bytes. `HP_RAG_AUDIT_LOG`
+selects the local JSONL audit destination (default: `var/audit/events.jsonl`);
+it is not a location for application request logging and should receive
+restricted filesystem permissions. Audit events use a tamper-evident hash chain
+but the local file is not immutable—export or retain it in an access-controlled
+operational system for deployments.
+
 Run real provider tests when available:
 
 ```powershell
@@ -68,3 +76,8 @@ response. Configure its separate budget with
 `HP_RAG_OUTPUT_PRIVACY_MAX_ITERATIONS`, and
 `HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS`. These are research parameters,
 not GDPR-mandated values; do not use the embedding budget for output releases.
+
+The optional local audit-read service is intended for an authenticated,
+policy-assigned audit resource. It reuses IAM and PEP and records each read;
+do not expose the audit JSONL file directly through a web server or debugging
+endpoint.

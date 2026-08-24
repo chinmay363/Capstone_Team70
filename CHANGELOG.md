@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-08-24 — Phase 16 monitoring and audit
+
+- Added privacy-minimized structured audit records, HMAC actor/resource
+  pseudonyms, an append-before-read SHA-256 hash chain, and separate aggregate
+  operational monitoring. Audit metadata rejects plaintext and secret-bearing
+  payloads before persistence.
+- Composed observability through IAM, PEP, KMA, encrypted storage, retrieval/
+  context reconstruction, privacy accounting/PPRG, and generation. Added
+  IAM/PEP-authorized, audited access to minimized audit evidence.
+- Added security tests for sensitive-field exclusion, allow/deny and
+  privacy-budget events, auditable failures, hash-chain tampering, and audit
+  access. Focused affected-path tests: **35 passed**; full Windows regression:
+  **102 passed, 8 gated external-provider skips**. The real Windows Ollama
+  generation/PPRG smoke passed again: **1 passed**.
+- The Enron baseline was not changed; no baseline metric rerun was required.
+
 ## 2026-08-24 — Phase 15 PPRG and output privacy
 
 - Added `ResponsePrivacyService` and `OutputSanitizer` to the authorization-
