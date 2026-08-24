@@ -49,6 +49,24 @@ authorization and records the read. IAM, PEP, KMA, encrypted storage,
 retrieval/context reconstruction, privacy accounting/PPRG, and generation all
 emit privacy-minimized lifecycle/outcome events through this shared boundary.
 
+## Deletion and verifiable unlearning
+
+`runtime.deletion.delete(deletion_request, credential)` reuses IAM and
+PIP/PDP/PEP before changing every discovered encrypted chunk for a document.
+It persists a `deleting` non-content operation before mutation; context
+reconstruction consults that state and rejects its candidates immediately. To fail closed on a
+partial failure, KMA revokes per-chunk keys first; the coordinator then removes
+FAISS DP embeddings (and therefore the only persistent HE candidate references),
+ciphertext records/metadata, and unreferenced policies before destroying wrapped
+DEK material. Any ciphertext left by an interrupted operation is inaccessible
+because its key was already revoked.
+
+Verification checks every target's storage and index absence, policy cleanup,
+and destroyed-key state. The current runtime has no persistent cache,
+continual-learning buffer, or HE vector store beyond FAISS-derived ephemeral
+candidates, so those checks assert their documented absence. The operation
+journal and audit chain are accountability evidence, not retrieval metadata.
+
 ## Current limits
 
 Protected composition is implemented; real OpenABE/WSL, Windows-host Ollama
@@ -57,5 +75,6 @@ embeddings and generation, and live Windows MinIO verification passed.
 builds citations from the authorized chunks it sends to Ollama. Before return,
 `ResponsePrivacyService` validates that provenance, performs bounded PPRG
 sanitization/blocking, and applies separately accounted OpenDP randomized
-response to the release/abstain decision. There is still no HTTP API, full
-deletion workflow, or frontend.
+response to the release/abstain decision. There is still no HTTP API or
+frontend. Phase 17 deletion is document-representation removal plus key
+destruction; it is not a claim of model-weight unlearning.

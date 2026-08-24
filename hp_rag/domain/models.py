@@ -369,12 +369,14 @@ class DeletionResult:
     document_id: str
     deleted_chunk_ids: tuple[str, ...]
     revoked_key_ids: tuple[str, ...]
+    destroyed_key_ids: tuple[str, ...] = ()
     completed_at: datetime = field(default_factory=utc_now)
 
 
 @dataclass(frozen=True, slots=True)
 class DeletionVerificationResult:
     request_id: str
+    document_id: str
     verified: bool
     checks: Mapping[str, bool]
     verified_at: datetime = field(default_factory=utc_now)

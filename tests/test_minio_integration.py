@@ -11,6 +11,7 @@ import pytest
 from hp_rag.domain.models import ClearanceLevel, LifecycleStatus
 from hp_rag.encryption import MinioEncryptedChunkRepository, ProtectedChunkMetadata
 from hp_rag.encryption.storage import EncryptedChunkRecord
+from hp_rag.exceptions import ResourceNotFoundError
 
 
 pytestmark = pytest.mark.integration
@@ -95,6 +96,12 @@ def test_real_minio_preserves_encrypted_record_without_secrets() -> None:
         assert "dek" not in payload
         assert set(payload) == {"metadata", "nonce", "ciphertext", "abe_protected_dek", "abe_policy", "abe_provider"}
         assert payload["abe_protected_dek"]
+        assert repository.iter_metadata() == (metadata,)
+        assert repository.delete(metadata.chunk_id)
+        created = False
+        assert not repository.delete(metadata.chunk_id)
+        with pytest.raises(ResourceNotFoundError):
+            repository.get(metadata.chunk_id)
     finally:
         if created:
             client.remove_object(bucket, object_name)

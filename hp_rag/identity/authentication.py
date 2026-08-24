@@ -20,8 +20,13 @@ def _encode_part(value: bytes) -> str:
 
 
 def _decode_part(value: str) -> bytes:
+    if not value or "=" in value:
+        raise ValueError("Credential encoding is not canonical.")
     padding = "=" * (-len(value) % 4)
-    return base64.urlsafe_b64decode((value + padding).encode("ascii"))
+    decoded = base64.urlsafe_b64decode((value + padding).encode("ascii"))
+    if _encode_part(decoded) != value:
+        raise ValueError("Credential encoding is not canonical.")
+    return decoded
 
 
 class HMACTokenCodec:
@@ -90,7 +95,7 @@ class HMACTokenCodec:
             if current_time.timestamp() >= expires_at:
                 raise AuthenticationError("Credential has expired.")
             return subject
-        except (UnicodeDecodeError, ValueError, KeyError, TypeError, binascii.Error, json.JSONDecodeError) as exc:
+        except (AttributeError, UnicodeDecodeError, ValueError, KeyError, TypeError, binascii.Error, json.JSONDecodeError) as exc:
             if isinstance(exc, AuthenticationError):
                 raise
             raise AuthenticationError("Credential is malformed.") from exc

@@ -7,7 +7,7 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows result: **102 passed, 8 skipped**.
+Windows result: **108 passed, 8 skipped**.
 
 - Unit/component coverage: domain/configuration, IAM, PIP/PDP/PEP, KMA,
   classification, dataset adaptation, ingestion, encrypted storage, OpenDP,
@@ -37,6 +37,12 @@ Windows result: **102 passed, 8 skipped**.
   storage operations without plaintext, privacy-budget success/exhaustion, and
   IAM/PEP-authorized/audited audit reads. Focused affected-path result:
   **35 passed**.
+- Phase 17 deletion coverage: encrypted-record and metadata removal,
+  DP-FAISS/derived-HE reference removal, policy cleanup, KMA revocation and
+  destruction, retrieval/context/generation exclusion, idempotent repeat,
+  durable retry after a simulated storage failure, audit/plaintext exclusion,
+  and MinIO repository metadata/deletion behavior. Focused affected-path
+  result: **48 passed**.
 - OpenABE host-dispatch tests verify Windows → `wsl.exe` and Linux/WSL → native
   `bash`. The real Ubuntu/WSL OpenABE suite passed: **5 passed** with
   `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.
@@ -59,6 +65,9 @@ Windows result: **102 passed, 8 skipped**.
   container. The opt-in test writes and reads an encrypted record, preserves
   ciphertext/metadata and the opaque CP-ABE DEK, and rejects plaintext chunk,
   plaintext DEK, ABE root-secret, and KMA root-secret sentinel data.
+- Phase 17 reran the live Windows MinIO test after adding encrypted-record
+  metadata enumeration and deletion assertions: **1 passed**. The unique
+  object was removed, and a second delete safely reported absence.
 - Skips in the Windows run: five OpenABE tests lack the configured WSL root;
   real Ollama embedding/generation and MinIO tests require explicit opt-in
   provider configuration.

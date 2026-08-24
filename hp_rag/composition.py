@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from hp_rag.config.settings import Settings
 from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepository, MonitoringService, ObservabilityService
+from hp_rag.deletion import DeletionService, FileDeletionOperationRepository
 from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
@@ -47,6 +48,7 @@ class ProtectedRuntime:
     context_reconstruction: ContextReconstructionService
     response_privacy: ResponsePrivacyService
     generation: GenerationService
+    deletion: DeletionService
     observability: ObservabilityService
 
 
@@ -144,7 +146,8 @@ class ProtectedRuntimeFactory:
             TenSEALCKKSProvider(dimension),
             observability,
         )
-        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies, observability)
+        deletion_operations = FileDeletionOperationRepository(settings.storage_root / "deletion" / "operations.json")
+        context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies, observability, deletion_operations)
         response_privacy = ResponsePrivacyService(
             OpenDPOutputPrivacyProvider(),
             PrivacyBudgetManager((
@@ -168,7 +171,17 @@ class ProtectedRuntimeFactory:
             response_privacy,
             observability,
         )
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, observability)
+        deletion = DeletionService(
+            iam,
+            pep,
+            policies,
+            storage,
+            index,
+            kma,
+            deletion_operations,
+            observability,
+        )
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, deletion, observability)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

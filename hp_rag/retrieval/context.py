@@ -7,6 +7,7 @@ from typing import Sequence
 
 from hp_rag.domain.models import DocumentChunk, RetrievalRequest
 from hp_rag.audit import ObservabilityService
+from hp_rag.deletion.repositories import DeletionOperationRepository
 from hp_rag.encryption import EncryptedChunkStorageService
 from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ResourceNotFoundError
 from hp_rag.identity import IAMService
@@ -39,6 +40,7 @@ class ContextReconstructionService:
         storage: EncryptedChunkStorageService,
         policies: PolicyRepository,
         observability: ObservabilityService | None = None,
+        deletion_operations: DeletionOperationRepository | None = None,
     ) -> None:
         self._iam = iam
         self._retrieval = retrieval
@@ -46,6 +48,7 @@ class ContextReconstructionService:
         self._storage = storage
         self._policies = policies
         self._observability = observability
+        self._deletion_operations = deletion_operations
 
     def retrieve_and_reconstruct(
         self,
@@ -93,6 +96,9 @@ class ContextReconstructionService:
                 resource = self._storage.authorization_resource(candidate.chunk_id)
             except ResourceNotFoundError:
                 self._record_denial(request, candidate.chunk_id, "ResourceNotFoundError")
+                continue
+            if self._deletion_operations is not None and self._deletion_operations.document_is_unavailable(resource.dataset, resource.document_id):
+                self._record_denial(request, resource.chunk_id, "DeletionInProgress")
                 continue
             if not resource.access_policy_id:
                 self._record_denial(request, resource.chunk_id, "MissingPolicyAssignment")

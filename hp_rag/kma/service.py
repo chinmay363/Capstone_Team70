@@ -122,6 +122,13 @@ class KeyManagementService(KeyManagementProvider):
         self._keys.replace(replace(record, metadata=metadata, nonce=None, wrapped_dek=None))
         self._record("KEY_DESTRUCTION", "success", resource_id=record.metadata.resource_id, metadata={"action": "destroyed", "version": record.metadata.version.version})
 
+    def key_status(self, key_id: str) -> str | None:
+        """Return non-secret lifecycle state for deletion verification."""
+        try:
+            return self._keys.get(key_id).metadata.status
+        except Exception:
+            return None
+
     def _record(
         self,
         event_type: str,

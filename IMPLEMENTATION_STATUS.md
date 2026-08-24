@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 16 — monitoring and audit
-Current Status: Phases 7–16 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
+Current Phase: 17 — deletion and verifiable unlearning
+Current Status: Phases 7–17 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review the Phase 16 checkpoint. Phase 17 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 17 checkpoint. Phase 18 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -183,10 +183,35 @@ Status: IMPLEMENTED.
   verifies the chain, and records the read itself; it does not create an
   unauthenticated audit-data path.
 
+### Phase 17 — deletion and verifiable unlearning
+
+Status: IMPLEMENTED.
+
+- `DeletionService` authenticates the requester through IAM, confirms dataset
+  scope, authorizes every current encrypted chunk through PIP/PDP/PEP before
+  making changes, and persists a non-content operation record for safe retry.
+- It revokes per-chunk KMA keys before removing mutable representations, then
+  removes DP-protected FAISS entries (the only current HE candidate references),
+  deletes encrypted records from the configured repository, removes
+  unreferenced assigned policies, and destroys wrapped DEKs. This deliberate
+  fail-closed ordering can leave ciphertext after a partial failure, but never
+  leave it decryptable.
+- `DeletionVerificationResult` checks encrypted-record/metadata absence,
+  FAISS and derived HE-reference absence, policy cleanup, key destruction, and
+  the documented absence of persistent caches or continual-learning buffers.
+  The operation record and audit trail are accountability evidence and exclude
+  plaintext chunks, request reasons, DEKs, and root/ABE secrets.
+- Repeated deletion returns the prior non-content result safely. Interrupted
+  work remains `deleting`, emits a structured failure audit event, and retries
+  idempotently from durable operation state.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **102 passed, 8 skipped**.
+  **108 passed, 8 skipped**.
+- Phase 17 deletion-focused and affected-path tests: **48 passed**.
+- Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
+  **1 passed**.
 - Phase 16 audit/monitoring focused tests plus affected protected-path tests:
   **35 passed**.
 - Windows real Ollama PPRG/generation smoke rerun after Phase 16: **1 passed**
@@ -206,9 +231,12 @@ Status: IMPLEMENTED.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- There is no HTTP API, full deletion workflow, or frontend phase. Output DP is
+- There is no HTTP API or frontend phase. The implemented deletion workflow
+  removes protected-runtime document derivatives, but cannot claim model-weight
+  machine unlearning because the runtime has no continual-learning or training
+  buffer. Output DP is
   limited to the documented randomized release/abstain decision and cannot
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 16 is complete. Phase 17 has not been started and remains out of scope.
+Phase 17 is complete. Phase 18 has not been started and remains out of scope.

@@ -81,3 +81,11 @@ The optional local audit-read service is intended for an authenticated,
 policy-assigned audit resource. It reuses IAM and PEP and records each read;
 do not expose the audit JSONL file directly through a web server or debugging
 endpoint.
+
+Protected composition writes retryable, non-content deletion-operation state to
+`<HP_RAG_STORAGE_ROOT>/deletion/operations.json`. Keep that state and the audit
+log on restricted storage. Invoke `runtime.deletion.delete(request, credential)`
+with an IAM-authenticated requester and a nonempty business reason; retry the
+same request identifier after a partial failure. The current implementation
+removes protected runtime representations and destroys per-chunk keys; it does
+not delete original dataset source files or claim model-weight unlearning.

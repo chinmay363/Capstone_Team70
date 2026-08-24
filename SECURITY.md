@@ -38,6 +38,13 @@ unencrypted local storage.
   embeddings/vectors. Canonical SHA-256 hash chaining detects mutation before
   a later append or read, and audit reads themselves require IAM plus PEP
   authorization and are recorded.
+- Deletion authenticates the requester, checks dataset scope, and executes the
+  existing PIP/PDP/PEP path for each current chunk before mutation. It revokes
+  the existing KMA per-chunk key before deleting FAISS entries, ciphertext and
+  metadata, and unused policy records, then destroys the wrapped key material.
+  A failed deletion remains retryable but fail-closed: any ciphertext left by
+  an interrupted operation has a revoked key. Deletion verification and audit
+  records contain only pseudonymous/non-content correlation data.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, cross-process security boundary, or immutable audit

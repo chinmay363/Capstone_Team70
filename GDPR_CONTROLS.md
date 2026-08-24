@@ -9,5 +9,5 @@ does not assert legal compliance.
 | Access control | IAM, PIP/PDP/PEP, signed capabilities, KMA, per-chunk reconstruction, context-bound generation, and citation validation are composed | No HTTP/service deployment boundary yet |
 | Confidentiality/integrity | AES-GCM, CP-ABE envelope, encrypted MinIO records, local context-bound generation, and output release gate | Output DP applies to the release decision, not all semantic inference; production TLS, identity, and secret-provider review remain required |
 | Purpose limitation | PDP checks user/resource/request purpose before every context decrypt | Production policy persistence remains a deployment requirement |
-| Accountability | Audit event model and minimized query event exist | Tamper-evident audit repository is not implemented |
-| Storage limitation | Active-index lifecycle synchronization exists | Full deletion/unlearning is not implemented |
+| Accountability | Structured pseudonymous audit events have a tamper-evident hash chain; deletion operation evidence is retained without plaintext/reasons | Local audit persistence is not immutable and needs protected production retention |
+| Storage limitation | Authenticated deletion removes encrypted records/metadata, DP-FAISS entries, and unused policies; per-chunk keys are revoked then destroyed and verification evidence is produced | Does not claim model-weight unlearning; source-dataset deletion and retention decisions remain deployment/legal workflows |

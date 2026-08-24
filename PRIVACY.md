@@ -35,3 +35,11 @@ raw embeddings. Audit correlation uses an injected-key HMAC pseudonym for
 actors and resources; monitoring retains only aggregate service/event and
 failure counts. Privacy-budget events record budget scope, operation reference,
 epsilon/delta, and outcome without retaining protected payloads.
+
+Phase 17 deletion removes the protected runtime's document-derived encrypted
+records, DP-protected FAISS values, associated metadata, and unreferenced
+policies, then uses per-chunk KMA key destruction for cryptographic erasure.
+The deletion journal deliberately excludes the request reason and plaintext;
+audit evidence is similarly minimized. This is not a claim to erase facts from
+Ollama model weights: this runtime has no model training, continual-learning
+buffer, or persistent response cache to unlearn.

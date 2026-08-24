@@ -24,3 +24,11 @@ budget errors are surfaced rather than falling back to an alternate path.
 Future HTTP routes must authenticate through IAM and use the composed PEP
 authorization path; routes must never construct `PolicyDecision` values for
 KMA or storage directly.
+
+The protected deletion handoff is
+`runtime.deletion.delete(deletion_request, credential)`, with idempotent
+`retry(...)` and `verify(request_id)` operations. It authenticates the
+requester, authorizes document chunks through the composed PEP, and returns
+only non-content deletion/verification identifiers and booleans. There is no
+HTTP deletion route yet; a future route must pass the IAM credential to this
+boundary and must not expose deletion reasons, plaintext, DEKs, or audit data.

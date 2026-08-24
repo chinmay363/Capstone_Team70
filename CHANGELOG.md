@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-08-24 — Phase 17 deletion and verifiable unlearning
+
+- Added IAM/PEP-authorized, retryable document deletion across encrypted
+  records, FAISS DP embeddings/HE references, assigned policies, and existing
+  KMA key revocation/destruction. Partial failure revokes access first and
+  persists non-content recovery state for idempotent retry.
+- Added verification evidence and structured audit events without plaintext,
+  deletion reasons, DEKs, or root/ABE secrets. The workflow is documented as
+  representation deletion plus cryptographic erasure, not model-weight
+  unlearning.
+- Deletion integration exposed and corrected noncanonical Base64 credential
+  acceptance at the IAM boundary; bearer token segments now require canonical
+  URL-safe encoding before signature verification.
+- Added deletion unit/security/integration tests and extended the opt-in real
+  MinIO test with metadata enumeration and record deletion. Focused tests:
+  **48 passed**; live Windows MinIO verification: **1 passed**; full Windows
+  regression: **108 passed, 8 gated skips**.
+- The Enron baseline was not changed; no baseline metric rerun was required.
+
 ## 2026-08-24 — Phase 16 monitoring and audit
 
 - Added privacy-minimized structured audit records, HMAC actor/resource

@@ -118,6 +118,14 @@ class EncryptedChunkRepository(ABC):
     def get(self, chunk_id: str) -> EncryptedChunkRecord:
         """Return one encrypted record."""
 
+    @abstractmethod
+    def delete(self, chunk_id: str) -> bool:
+        """Delete one encrypted record and report whether it existed."""
+
+    @abstractmethod
+    def iter_metadata(self) -> tuple[ProtectedChunkMetadata, ...]:
+        """Return non-content metadata needed for lifecycle administration."""
+
 
 class InMemoryEncryptedChunkRepository(EncryptedChunkRepository):
     """In-memory encrypted storage for tests and local demonstrations."""
@@ -139,6 +147,14 @@ class InMemoryEncryptedChunkRepository(EncryptedChunkRepository):
                 return self._records[chunk_id]
             except KeyError as exc:
                 raise ResourceNotFoundError("Encrypted chunk was not found.") from exc
+
+    def delete(self, chunk_id: str) -> bool:
+        with self._lock:
+            return self._records.pop(chunk_id, None) is not None
+
+    def iter_metadata(self) -> tuple[ProtectedChunkMetadata, ...]:
+        with self._lock:
+            return tuple(record.metadata for record in self._records.values())
 
 
 class FileEncryptedChunkRepository(EncryptedChunkRepository):
@@ -163,6 +179,19 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
                 return self._read()[chunk_id]
             except KeyError as exc:
                 raise ResourceNotFoundError("Encrypted chunk was not found.") from exc
+
+    def delete(self, chunk_id: str) -> bool:
+        with self._lock:
+            records = self._read()
+            if chunk_id not in records:
+                return False
+            del records[chunk_id]
+            self._write(records)
+            return True
+
+    def iter_metadata(self) -> tuple[ProtectedChunkMetadata, ...]:
+        with self._lock:
+            return tuple(record.metadata for record in self._read().values())
 
     def _read(self) -> dict[str, EncryptedChunkRecord]:
         if not self._path.exists():
@@ -333,6 +362,43 @@ class MinioEncryptedChunkRepository(EncryptedChunkRepository):
                 if callable(release):
                     release()
 
+    def delete(self, chunk_id: str) -> bool:
+        object_name = self._object_name(chunk_id)
+        if not self._exists(object_name):
+            return False
+        try:
+            self._client.remove_object(self._bucket, object_name)
+        except Exception as exc:
+            raise EncryptionError("MinIO encrypted chunk deletion is unavailable.") from exc
+        return True
+
+    def iter_metadata(self) -> tuple[ProtectedChunkMetadata, ...]:
+        try:
+            objects = self._client.list_objects(self._bucket, prefix=(f"{self._prefix}/" if self._prefix else ""), recursive=True)
+        except Exception as exc:
+            raise EncryptionError("MinIO encrypted chunk metadata is unavailable.") from exc
+        metadata: list[ProtectedChunkMetadata] = []
+        for item in objects:
+            object_name = getattr(item, "object_name", None)
+            if not isinstance(object_name, str) or not object_name.endswith(".json"):
+                continue
+            response = None
+            try:
+                response = self._client.get_object(self._bucket, object_name)
+                payload = response.read()
+                metadata.append(FileEncryptedChunkRepository._deserialize(json.loads(payload.decode("utf-8"))).metadata)
+            except Exception as exc:
+                raise EncryptionError("MinIO encrypted chunk metadata could not be read safely.") from exc
+            finally:
+                if response is not None:
+                    close = getattr(response, "close", None)
+                    release = getattr(response, "release_conn", None)
+                    if callable(close):
+                        close()
+                    if callable(release):
+                        release()
+        return tuple(metadata)
+
     def _exists(self, object_name: str) -> bool:
         try:
             self._client.stat_object(self._bucket, object_name)
@@ -421,6 +487,18 @@ class EncryptedChunkStorageService:
     def authorization_resource(self, chunk_id: str) -> DocumentChunk:
         """Return only non-content metadata for PIP/PDP/PEP evaluation."""
         return self._repository.get(chunk_id).metadata.restore("")
+
+    def metadata_for_document(self, document_id: str) -> tuple[ProtectedChunkMetadata, ...]:
+        """Identify a document's encrypted chunks using non-content metadata only."""
+        return tuple(metadata for metadata in self._repository.iter_metadata() if metadata.document_id == document_id)
+
+    def delete_encrypted_chunk(self, chunk_id: str) -> bool:
+        """Remove a ciphertext record after its key has been revoked."""
+        return self._repository.delete(chunk_id)
+
+    def has_policy_reference(self, policy_id: str) -> bool:
+        """Determine whether a policy remains assigned to any encrypted record."""
+        return any(metadata.access_policy_id == policy_id for metadata in self._repository.iter_metadata())
 
     def decrypt_authorized(self, chunk_id: str, authorization: AuthorizationGrant) -> DocumentChunk:
         """Decrypt after a PEP grant, selecting the record's required envelope path."""

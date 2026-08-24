@@ -15,6 +15,10 @@ class PolicyRepository(ABC):
     def get(self, policy_id: str) -> Policy | None:
         """Return the assigned policy, or ``None`` when it is unavailable."""
 
+    @abstractmethod
+    def delete(self, policy_id: str) -> bool:
+        """Remove an unreferenced assigned policy and report whether it existed."""
+
 
 class InMemoryPolicyRepository(PolicyRepository):
     """In-memory policy store for tests and local composed demonstrations."""
@@ -31,3 +35,6 @@ class InMemoryPolicyRepository(PolicyRepository):
 
     def get(self, policy_id: str) -> Policy | None:
         return self._policies.get(policy_id)
+
+    def delete(self, policy_id: str) -> bool:
+        return self._policies.pop(policy_id, None) is not None
