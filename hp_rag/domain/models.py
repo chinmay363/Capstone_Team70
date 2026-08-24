@@ -260,6 +260,9 @@ class VectorMetadata:
     chunk_id: str
     embedding_model: str
     dimension: int
+    dataset: str = ""
+    created_at: datetime = field(default_factory=utc_now)
+    configuration: Mapping[str, str] = field(default_factory=dict)
     privacy_operation_id: str | None = None
 
 

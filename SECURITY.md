@@ -10,7 +10,9 @@ unknown identities are denied. IAM returns identity attributes only.
 PIP/PDP/PEP and a prototype KMA/key hierarchy are active. AES-GCM encrypted
 chunk storage is implemented with per-chunk DEKs and metadata AAD. OpenABE
 CP-ABE protects the DEK envelope when the WSL provider is configured. TLS
-enforcement and tamper-evident audit implementation are not active.
+enforcement and tamper-evident audit implementation are not active. Ollama
+embedding is implemented only as a trusted offline plaintext operation; raw
+vectors are not persistently stored before DP protection.
 
 ## Threat model
 
@@ -42,6 +44,10 @@ stub interfaces as working protections.
   The repository persists ciphertext, nonce, non-content resource metadata,
   and the CP-ABE ciphertext only. Direct KMA decryption is rejected for an
   ABE-enveloped chunk; KMA must first authorize attribute-key material.
+- The embedding provider receives plaintext only in the trusted offline
+  indexing path. It rejects empty content, keeps input truncation disabled,
+  validates finite numeric vectors, and records non-secret provenance. Raw
+  vectors remain transient until a later DP mechanism protects them.
 - Audit will minimize protected content and maintain a hash chain.
 - Networked production deployment will require TLS and authenticated service
   channels. Local development startup does not provide TLS.

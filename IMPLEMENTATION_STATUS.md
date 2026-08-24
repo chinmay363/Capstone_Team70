@@ -1,11 +1,11 @@
 # Implementation Status
 
-Current Phase: 8
-Current Status: In progress — Phase 7 complete; Phase 8 embeddings next
+Current Phase: 9
+Current Status: In progress — Phase 8 complete; Phase 9 DP protection next
 Last Updated: 2026-08-24
-Last Verified: Phase 7 real OpenABE CP-ABE envelope encryption, 2026-08-24
-Next Task: Inspect the Phase 8 embedding requirements and implement the
-embedding provider while preserving the completed encrypted-storage boundary.
+Last Verified: Phase 8 Ollama embedding service, 2026-08-24
+Next Task: Evaluate and implement a real differential-privacy mechanism for
+embedding protection before permanent vector storage.
 
 ## Current system status
 
@@ -13,7 +13,8 @@ The repository supplies a modular HP-RAG foundation, IAM, PIP/PDP/PEP,
 prototype KMA/key hierarchy, per-chunk classification/policy assignment,
 Enron adapter, and AES-GCM encrypted chunk storage beside the preserved Enron
 baseline. The full Phase 7 CP-ABE requirement is complete through the
-replaceable OpenABE WSL provider.
+replaceable OpenABE WSL provider. Phase 8 adds a separate Ollama embedding
+provider and a transient embedding service without storing unprotected vectors.
 
 ## Phase 0 — Architecture foundation
 
@@ -154,9 +155,30 @@ replaceable OpenABE WSL provider.
   with an absolute WSL build path. The provider fails closed if WSL, the
   command tools, or their native libraries are unavailable.
 
+## Phase 8 — Embedding service
+
+- Objective: Create semantic embeddings through Ollama from transient
+  plaintext in the trusted offline indexing pipeline, while retaining complete
+  embedding provenance and avoiding ciphertext embedding.
+- Status: Complete.
+- Completed work: `hp_rag.embeddings` contains `OllamaEmbeddingProvider` and
+  `EmbeddingService`. The provider calls Ollama's batch `/api/embed` endpoint
+  with externally configured model, URL, and optional dimension. Each result
+  records its model, dimension, dataset, timestamp, and non-secret provider
+  configuration in `VectorMetadata`. `EmbeddingService` validates active,
+  unique plaintext chunks and associates embedding IDs without persisting raw
+  vectors; Phase 9 must protect vectors before permanent storage.
+- Tests: `tests/test_embeddings.py` adds 4 checks for the Ollama request and
+  metadata record, transient association, lifecycle rejection, and malformed
+  vectors. The project suite: 49 passed with the real OpenABE provider
+  configured.
+- Known issues: Ollama availability and model provisioning are external.
+  Embeddings have no DP protection or persistent vector repository yet.
+- Next action: Evaluate a real DP provider and apply it before vector storage.
+
 ## Later phases
 
-Phase 8 is the next active phase. Phases 9–22 are not started. The exact intended order is embeddings; DP;
+Phase 9 is the next active phase. Phases 10–22 are not started. The exact intended order is DP;
 FAISS; query protection; HE; context authorization; generation; PPRG;
 monitoring/audit; deletion; continual learning; frontend; baseline and
 research evaluation.
@@ -175,10 +197,11 @@ without its external prerequisites.
 ## Last verified commit
 
 The current Git checkpoint records the verified real OpenABE CP-ABE envelope
-implementation, documentation, and Phase 7 tests.
+implementation. The uncommitted Phase 8 embedding implementation has passed
+its full project test suite and is ready for its checkpoint.
 
 ## Last verified test status
 
-44 project-level tests passed on 2026-08-24 with
+49 project-level tests passed on 2026-08-24 with
 `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1` and
 `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.

@@ -4,8 +4,9 @@
 
 The current package performs deterministic, local PII detection and separate
 sensitivity/privacy classification per `DocumentChunk`. It does not yet
-perform differential privacy, query protection, output protection, PPRG,
-encrypted storage, or deletion.
+perform differential privacy, query protection, output protection, PPRG, or
+deletion. AES-GCM encrypted chunk storage with an OpenABE CP-ABE DEK envelope
+is implemented separately from the preserved plaintext baseline.
 
 ## Privacy design
 
@@ -21,7 +22,14 @@ confidence, detector, and span only, not matched plaintext values.
 `DocumentIngestionService` enforces the ordering normalize → chunk → detect
 PII → classify sensitivity/privacy → assign policy. Its output is encrypted
 with AES-GCM before storage; the repository does not retain plaintext chunk
-content. The CP-ABE DEK-protection requirement remains blocked.
+content. OpenABE CP-ABE protects the per-chunk DEK when its WSL provider is
+configured; its authority material remains outside the application database.
+
+`OllamaEmbeddingProvider` receives plaintext chunks only transiently in the
+trusted offline indexing path. It records model, dimension, dataset,
+timestamp, and non-secret configuration with each returned vector. It does
+not persist raw vectors, and it must not embed encrypted ciphertext. Phase 9
+will apply DP before any permanent vector storage.
 
 Separate configurable privacy budgets will be used for embeddings, queries,
 and output. Epsilon values in `.env.example` are development defaults for

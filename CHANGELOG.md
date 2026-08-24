@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-08-24 — Phase 8 Ollama embedding service
+
+- Added a replaceable Ollama embedding provider and trusted embedding service.
+- Externalized the embedding model, URL, and optional vector dimension.
+- Added model, dimension, dataset, timestamp, and configuration provenance to
+  embedding metadata; raw vectors remain transient until Phase 9 DP protection.
+- Added four embedding tests. The project suite reached 49 passing tests with
+  the real OpenABE provider configured.
+
 ## 2026-08-24 — Phase 7 real OpenABE CP-ABE envelope encryption
 
 - Integrated the replaceable `OpenABECommandProvider` through the ABE provider

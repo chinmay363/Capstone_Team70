@@ -29,6 +29,12 @@ def test_settings_selects_dataset_through_environment(tmp_path: Path) -> None:
     assert settings.kma_provider == "unconfigured"
 
 
+def test_settings_reads_optional_embedding_dimension(tmp_path: Path) -> None:
+    settings = Settings.from_environment({"HP_RAG_EMBEDDING_DIMENSION": "768"}, repository_root=tmp_path)
+
+    assert settings.embedding_dimension == 768
+
+
 def test_settings_rejects_invalid_privacy_parameter(tmp_path: Path) -> None:
     with pytest.raises(ConfigurationError):
         Settings.from_environment(

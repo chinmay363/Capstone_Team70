@@ -22,8 +22,11 @@ and OpenABE ciphertext enter the encrypted chunk repository. OpenABE authority
 master material and issued attribute keys remain in a protected WSL Linux
 directory, not the application database. KMA validates an allow decision and
 key lifecycle before the provider issues or reuses an attribute-key reference.
-The provider boundary remains replaceable.
-Differential privacy, FAISS, CKKS/HE, generation, monitoring, audit,
+The provider boundary remains replaceable. Phase 8 adds an Ollama embedding
+provider behind the embedding contract. It uses plaintext only transiently in
+the trusted offline indexing path, records model/dimension/dataset/timestamp/
+configuration with each vector, and does not persist raw vectors before Phase
+9 applies DP protection. Differential privacy, FAISS, CKKS/HE, generation, monitoring, audit,
 deletion, continual learning, HTTP API, and frontend implementation remain
 pending.
 
@@ -58,6 +61,12 @@ fine-grained classification, policy, and encryption. Plaintext document
 content is represented by the domain model only in trusted preparation and
 authorized transient reconstruction. The encrypted chunk repository has no
 plaintext content field.
+
+Semantic embedding is a separate trusted indexing branch: it receives a
+transient plaintext chunk before encryption and must never attempt to embed
+AES-GCM ciphertext or a CP-ABE envelope. The resulting raw vectors remain
+transient until the Phase 9 privacy boundary produces a protected vector for
+permanent storage.
 
 The KMA boundary is separate from storage by contract. Provider contracts do
 not expose master-key material to application configuration, vector search,

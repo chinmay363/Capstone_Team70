@@ -24,3 +24,13 @@ variants were unavailable. The Windows build failed during metadata generation
 before its native components could build. The host has no detectable PBC, GMP,
 or OpenSSL development packages, and WSL2 access is denied. The next provider
 evaluation is OpenABE CP-ABE under Ubuntu once WSL2 service access is restored.
+
+## Phase 7 and Phase 8 verification — 2026-08-24
+
+OpenABE CP-ABE was subsequently built and exercised in WSL Ubuntu for real
+setup, attribute-key generation, authorized DEK recovery, and unauthorized
+denial. The integration retains AES-GCM for chunk bodies and uses CP-ABE only
+for the per-chunk DEK envelope. Phase 8 adds Ollama semantic embedding only on
+the separate trusted plaintext indexing branch. The returned raw vectors are
+not yet a research result or a persistent representation; Phase 9 must add
+and measure DP protection before indexing.

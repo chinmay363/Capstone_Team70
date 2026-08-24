@@ -26,6 +26,18 @@ def _read_positive_float(name: str, value: str) -> float:
     return number
 
 
+def _read_optional_positive_int(name: str, value: str | None) -> int | None:
+    if value is None or not value.strip():
+        return None
+    try:
+        number = int(value)
+    except ValueError as exc:
+        raise ConfigurationError(f"{name} must be an integer.") from exc
+    if number <= 0:
+        raise ConfigurationError(f"{name} must be greater than zero.")
+    return number
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     """Configuration required by the modular backend.
@@ -43,6 +55,7 @@ class Settings:
     ollama_base_url: str | None
     ollama_model: str | None
     embedding_model: str | None
+    embedding_dimension: int | None
     dp_embedding_epsilon: float
     dp_query_epsilon: float
     dp_output_epsilon: float
@@ -94,6 +107,9 @@ class Settings:
             ollama_base_url=source.get("HP_RAG_OLLAMA_BASE_URL"),
             ollama_model=source.get("HP_RAG_OLLAMA_MODEL"),
             embedding_model=source.get("HP_RAG_EMBEDDING_MODEL"),
+            embedding_dimension=_read_optional_positive_int(
+                "HP_RAG_EMBEDDING_DIMENSION", source.get("HP_RAG_EMBEDDING_DIMENSION")
+            ),
             dp_embedding_epsilon=_read_positive_float(
                 "HP_RAG_DP_EMBEDDING_EPSILON", source.get("HP_RAG_DP_EMBEDDING_EPSILON", "1.0")
             ),

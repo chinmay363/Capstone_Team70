@@ -67,3 +67,12 @@ standard C++ header injection for older OpenABE sources. Run OpenABE's own
 test suite and the HP-RAG integration tests after every rebuild. Store the
 authority directory in the WSL Linux filesystem, never in the application
 database or repository.
+
+Phase 8 uses Ollama's local embedding endpoint. Set
+`HP_RAG_OLLAMA_BASE_URL` and `HP_RAG_EMBEDDING_MODEL`; optionally set
+`HP_RAG_EMBEDDING_DIMENSION` when the selected model supports a requested
+dimension. The provider submits batches with truncation disabled, so an input
+that exceeds the model context window fails rather than being silently
+shortened. Embedding tests use a local HTTP fake and do not require a running
+Ollama service. Raw Phase 8 vectors are intentionally transient; do not add a
+vector persistence mechanism before Phase 9 DP protection is implemented.
