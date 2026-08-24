@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import platform
 import subprocess
 from pathlib import PurePosixPath
 from typing import Sequence
@@ -193,9 +194,7 @@ class OpenABECommandProvider(AttributeBasedEncryptionProvider):
 
     def _run(self, script: str, *arguments: str) -> str:
         encoded_arguments = [base64.b64encode(argument.encode("utf-8")).decode("ascii") for argument in arguments]
-        command = [
-            "wsl.exe", "-d", self._distribution, "--", "bash", "-s", "--", *encoded_arguments,
-        ]
+        command = self._command_for_host(encoded_arguments)
         try:
             completed = subprocess.run(
                 command,
@@ -205,13 +204,24 @@ class OpenABECommandProvider(AttributeBasedEncryptionProvider):
                 text=False,
                 timeout=45,
             )
-        except FileNotFoundError as exc:
-            raise ExternalServiceError("WSL is required for the configured OpenABE provider.") from exc
+        except OSError as exc:
+            raise ExternalServiceError("OpenABE command dispatch is unavailable in the current runtime.") from exc
         except subprocess.TimeoutExpired as exc:
             raise ExternalServiceError("OpenABE provider operation timed out.") from exc
         if completed.returncode != 0:
             raise EncryptionError("OpenABE CP-ABE operation failed.")
         return completed.stdout.decode("utf-8").strip()
+
+    def _command_for_host(self, encoded_arguments: Sequence[str]) -> list[str]:
+        """Build the host-appropriate process command without duplicating OpenABE logic."""
+        host_system = platform.system().casefold()
+        if host_system == "windows":
+            return ["wsl.exe", "-d", self._distribution, "--", "bash", "-s", "--", *encoded_arguments]
+        if host_system == "linux":
+            return ["bash", "-s", "--", *encoded_arguments]
+        raise ExternalServiceError(
+            f"OpenABE command provider is unsupported on host platform '{platform.system()}'."
+        )
 
     @staticmethod
     def _validated_posix_path(value: str, label: str) -> str:

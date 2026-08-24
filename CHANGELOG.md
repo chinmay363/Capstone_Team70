@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-08-24 — OpenABE Linux/WSL dispatch verification
+
+- Fixed `OpenABECommandProvider` so Windows-hosted Python dispatches through
+  `wsl.exe`, while Linux/WSL-hosted Python invokes native `bash` directly.
+- Added host-dispatch tests and verified the real Ubuntu/WSL OpenABE suite:
+  5 passed.
+- Recorded the independent WSL full-suite dependency gap for TenSEAL, OpenDP,
+  and FAISS.
+
 ## 2026-08-24 — Phases 7–12 security remediation
 
 - Added signed PEP authorization capabilities and made KMA reject raw policy

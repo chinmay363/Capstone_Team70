@@ -24,7 +24,8 @@ retrieval process; the HMAC query reference is correlation metadata only.
 
 ## Current limits
 
-Protected composition is implemented but cannot be declared deployed until
-real OpenABE/WSL, MinIO, and Ollama validation is available. There is still no
+Protected composition is implemented and real OpenABE/WSL verification passed.
+It cannot be declared deployed until live MinIO and Ollama validation is
+available. There is still no
 HTTP API, context reconstruction, generation, audit chain, deletion workflow,
 or frontend.

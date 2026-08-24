@@ -7,8 +7,8 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 ## Current state
 
 Phases 0–6 are implemented as modular backend components. Remediation has
-integrated Phases 7–12 into a protected composition path, but Phase 7 remains
-blocked on real OpenABE/WSL and MinIO verification, and Phase 8 awaits a real
+integrated Phases 7–12 into a protected composition path. Real OpenABE/WSL
+verification now passes, but Phase 7 still awaits live MinIO verification and Phase 8 awaits a real
 Ollama smoke test. Do not begin Phase 13.
 
 Protected runtime composition enforces IAM → PIP → PDP → PEP → signed

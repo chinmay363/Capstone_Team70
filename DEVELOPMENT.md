@@ -26,5 +26,10 @@ $env:HP_RAG_EMBEDDING_MODEL='<local-model>'
 python -m pytest -q tests/test_ollama_integration.py
 ```
 
+When Python runs on the Windows host, the provider launches `wsl.exe -d Ubuntu`
+to execute OpenABE. When Python runs inside Linux/WSL, it invokes native
+`bash` and OpenABE tools directly; it never invokes `wsl.exe`. A full WSL
+regression run also requires WSL installations of TenSEAL, OpenDP, and FAISS.
+
 The MinIO repository is implemented with the `minio` Python client; configure
 a dedicated bucket and validate it against a real server before deployment.
