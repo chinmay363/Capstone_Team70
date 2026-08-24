@@ -17,6 +17,14 @@ query encryption, semantic privacy, or query DP: query text/vector are
 transient within the trusted retrieval process before CKKS candidate refinement.
 
 Generation receives transient, already-authorized plaintext context only. The
-Ollama generation provider does not persist or log that context and returns
-non-content source citations. Output privacy and response sanitization are
-deferred to Phase 15; Phase 14 does not claim output DP.
+Ollama generation provider does not persist or log that context. Before return,
+PPRG validates authorized citation provenance, redacts detected PII indicators and
+source-label reflections, and blocks secret/extraction disclosures under a
+configured iteration limit.
+
+Output DP is separately budgeted from embedding DP. `OpenDPOutputPrivacyProvider`
+uses Boolean Randomized Response for the binary release/abstain decision, with
+the configured output epsilon recorded in the resulting privacy operation. An
+abstention returns no citations. This is not a claim that arbitrary generated
+natural-language content is itself semantically differentially private; PPRG
+and the Phase 13 authorization boundary remain the disclosure controls.

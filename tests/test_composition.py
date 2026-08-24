@@ -62,6 +62,7 @@ def test_factory_requires_real_provider_configuration(tmp_path) -> None:
     assert isinstance(runtime.storage, EncryptedChunkStorageService)
     assert isinstance(runtime.embeddings._provider, OllamaEmbeddingProvider)
     assert runtime.context_reconstruction is not None
+    assert runtime.response_privacy is not None
     assert isinstance(runtime.generation, GenerationService)
 
 
@@ -86,4 +87,32 @@ def test_factory_requires_assigned_policy_repository(tmp_path) -> None:
             InMemoryUserRepository(()),
             InMemoryProtectedKeyRepository(),
             FakeMinio(),
+        )
+
+
+def test_factory_rejects_an_output_budget_smaller_than_one_configured_operation(tmp_path) -> None:
+    source = {
+        "HP_RAG_PROTECTED_MODE": "true",
+        "HP_RAG_STORAGE_PROVIDER": "minio",
+        "HP_RAG_MINIO_ENDPOINT": "minio.local:9000",
+        "HP_RAG_MINIO_BUCKET": "hp-rag",
+        "HP_RAG_OPENABE_ROOT": "/opt/openabe",
+        "HP_RAG_OPENABE_AUTHORITY_DIRECTORY": "/srv/hp-rag-authority",
+        "HP_RAG_HE_PROVIDER": "tenseal",
+        "HP_RAG_OLLAMA_BASE_URL": "http://127.0.0.1:11434",
+        "HP_RAG_OLLAMA_MODEL": "generation-model",
+        "HP_RAG_EMBEDDING_MODEL": "embedding-model",
+        "HP_RAG_EMBEDDING_DIMENSION": "2",
+        "HP_RAG_DP_OUTPUT_EPSILON": "1.0",
+        "HP_RAG_DP_OUTPUT_BUDGET_EPSILON": "0.5",
+    }
+
+    with pytest.raises(ConfigurationError, match="output privacy budget"):
+        ProtectedRuntimeFactory.create(
+            Settings.from_environment(source, repository_root=tmp_path),
+            secrets(),
+            InMemoryUserRepository(()),
+            InMemoryProtectedKeyRepository(),
+            FakeMinio(),
+            InMemoryPolicyRepository(),
         )

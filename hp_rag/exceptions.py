@@ -41,6 +41,10 @@ class PrivacyBudgetExhaustedError(HPRAGError):
     """Raised when a privacy operation would exceed its allocated budget."""
 
 
+class OutputPrivacyError(HPRAGError):
+    """Raised when generated text cannot safely pass output privacy controls."""
+
+
 class DatasetError(HPRAGError):
     """Raised when a configured dataset cannot be read or normalized."""
 

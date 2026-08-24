@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 14 — Ollama generation
-Current Status: Phases 7–14 are implemented and verified; Phases 7, 8, and 14 have real-provider verification.
+Current Phase: 15 — privacy-preserving response generation and output privacy
+Current Status: Phases 7–15 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
 Last Updated: 2026-08-24
-Next Task: Review the Phase 14 checkpoint. Phase 15 remains out of scope until explicitly authorized.
+Next Task: Review the Phase 15 checkpoint. Phase 16 remains out of scope until explicitly authorized.
 
 ## Remediation state
 
@@ -11,8 +11,8 @@ The protected runtime composes IAM, PIP/PDP/PEP, signed authorization
 capabilities, KMA, mandatory CP-ABE storage, Ollama embeddings, OpenDP,
 attested FAISS vectors, query minimization, and TenSEAL CKKS refinement.
 `ProtectedRuntimeFactory` rejects protected mode unless MinIO, OpenABE,
-Ollama embedding and generation models, TenSEAL, injected secret material, and
-an embedding dimension are
+Ollama embedding and generation models, independently configured output-DP
+budgeting, TenSEAL, injected secret material, and an embedding dimension are
 configured. The ordinary startup check refuses protected mode rather than
 reporting it ready without those controls.
 
@@ -131,14 +131,40 @@ Status: IMPLEMENTED.
 - The explicitly opt-in Windows-host test used the existing `llama3.2:1b`
   service and passed (`test_ollama_generation_integration.py`: **1 passed**).
 
+### Phase 15 — privacy-preserving response generation and output privacy
+
+Status: IMPLEMENTED.
+
+- `GenerationService` now passes every model result through
+  `ResponsePrivacyService` before it can return. The service verifies that its
+  citations exactly match active chunks reconstructed by Phase 13, so neither
+  caller data nor unauthorized/deleted provenance can enter the final result.
+- `OutputSanitizer` runs bounded iterative checks. It redacts PII indicators,
+  removes reflected source labels, and blocks secret-value disclosures,
+  extraction-style output, malformed responses, and outputs exceeding the
+  configured maximum. Failures contain no generated plaintext.
+- `OpenDPOutputPrivacyProvider` implements the separate output-DP mechanism:
+  Boolean randomized response on the final release/abstain decision. The output
+  budget and epsilon are distinct from embedding accounting; a DP abstention
+  clears citations. This mechanism is documented as a disclosure-decision
+  guarantee, not DP for arbitrary response semantics.
+- `HP_RAG_OUTPUT_PRIVACY_MAX_ITERATIONS`,
+  `HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS`,
+  `HP_RAG_DP_OUTPUT_EPSILON`, and `HP_RAG_DP_OUTPUT_BUDGET_EPSILON` configure
+  the bounded mechanism. Protected composition refuses an output budget that
+  cannot fund one configured operation.
+- The opt-in Windows-host Ollama smoke exercised `/api/generate` plus PPRG and
+  the OpenDP output release gate using the existing `llama3.2:1b` model:
+  **1 passed**.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **87 passed, 8 skipped**.
+  **96 passed, 8 skipped**.
 - Windows real MinIO integration: `tests/test_minio_integration.py`: 1 passed.
 - Windows Ollama integration: `tests/test_ollama_integration.py`: 1 passed.
-- Phase 13/14 context and generation security tests: 20 passed, 1 opt-in
-  external-provider skip.
+- Phase 13–15 context, generation, PPRG, and output-privacy tests: 24 passed,
+  1 opt-in external-provider skip.
 - Ubuntu/WSL OpenABE suite: 5 passed.
 - `python -m compileall -q hp_rag tests`: passed.
 - `python -m hp_rag`: passed in non-protected development mode.
@@ -150,8 +176,9 @@ Status: IMPLEMENTED.
 - The full Ubuntu/WSL suite is not installed: its Python environment lacks
   TenSEAL, OpenDP, and FAISS. This does not affect the separately verified
   OpenABE suite.
-- There is no HTTP API, audit-chain, deletion, or frontend phase. Output
-  privacy and response sanitization remain Phase 15 work.
+- There is no HTTP API, audit-chain, deletion, or frontend phase. Output DP is
+  limited to the documented randomized release/abstain decision and cannot
+  eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 15 has not been started and remains out of scope for this checkpoint.
+Phase 16 has not been started and remains out of scope for this checkpoint.

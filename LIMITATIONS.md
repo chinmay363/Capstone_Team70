@@ -6,13 +6,15 @@
   have TenSEAL, OpenDP, or FAISS for a complete WSL regression run.
 - The local KMA root-key provider and in-process authorization capability are
   development boundaries, not enterprise HSM/KMS or service isolation.
-- DP guarantees depend on configured clipping/sensitivity and do not provide
-  query or output DP.
+- Embedding DP guarantees depend on configured clipping/sensitivity. Output DP
+  is limited to the separately budgeted randomized release/abstain decision;
+  it does not make arbitrary natural-language semantics private or eliminate
+  all model inference/hallucination risks. Query DP is not implemented.
 - CKKS performance and approximation error have not been measured on realistic
   embeddings or candidate sets.
-- Audit-chain persistence, output privacy, continual learning, APIs, and
-  frontend are not implemented. Phase 14 generation is context-bound but does
-  not provide output DP or response sanitization; that remains Phase 15 work.
-  The injected in-memory policy
+- Audit-chain persistence, continual learning, APIs, and frontend are not
+  implemented. PPRG detects structured PII/secrets and extraction patterns but
+  cannot guarantee recognition of every sensitive disclosure. The injected
+  in-memory policy
   repository is suitable only for tests/local demonstrations; a production
   deployment needs durable policy persistence and service identity.

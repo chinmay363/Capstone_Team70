@@ -17,6 +17,14 @@ and compare protections incrementally without rewriting the benchmark first.
 - Verify deletion across encrypted storage, vectors, HE references, caches,
   and continual-learning buffers.
 
+## Phase 15 output privacy scope — 2026-08-24
+
+Phase 15 keeps output budgeting independent from embedding budgeting. The
+implemented OpenDP mechanism is Boolean Randomized Response on a final
+release/abstain decision after bounded PPRG checks; it is not a claim of
+semantic DP for unrestricted text. The Enron baseline was not changed, so its
+prior metrics remain the non-private comparison control.
+
 ## Phase 7 provider evaluation — 2026-08-24
 
 Charm-Crypto v0.63 was evaluated from its official source after package-index

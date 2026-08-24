@@ -16,8 +16,10 @@ The protected generation handoff is
 `runtime.generation.generate(request, credential, query_vector)`. It always
 performs that reconstruction before calling Ollama, never accepts caller-supplied
 raw context, and returns citations derived from the authorized chunks actually
-used. Empty context returns a safe response without a model call; provider
-errors are surfaced rather than falling back to an alternate generation path.
+used. Before return, PPRG validates those citations, sanitizes or blocks unsafe
+output, and applies the configured output-DP release/abstain decision. Empty
+context returns a safe response without a model call; provider, privacy, or
+budget errors are surfaced rather than falling back to an alternate path.
 
 Future HTTP routes must authenticate through IAM and use the composed PEP
 authorization path; routes must never construct `PolicyDecision` values for

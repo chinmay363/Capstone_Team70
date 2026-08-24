@@ -12,7 +12,8 @@ python -m pytest -q
 
 Protected mode requires `HP_RAG_PROTECTED_MODE=true`, `HP_RAG_STORAGE_PROVIDER=minio`,
 `HP_RAG_HE_PROVIDER=tenseal`, Ollama embedding and generation models/dimension,
-OpenABE WSL paths, MinIO endpoint/bucket settings, and secrets injected into
+output-DP epsilon/budget and PPRG limits, OpenABE WSL paths, MinIO endpoint/
+bucket settings, and secrets injected into
 `ProtectedRuntimeFactory`. Do not place signing keys, MinIO credentials, KMA
 root keys, CP-ABE authority material, or datasets in `.env` or Git.
 
@@ -60,4 +61,10 @@ Protected runtime composition also requires an injected `PolicyRepository`
 containing the policies assigned during ingestion. Context reconstruction fails
 closed when that repository is unavailable or a candidate policy is missing.
 Protected generation must call `runtime.generation.generate(...)`; it never
-accepts a caller-provided plaintext context.
+accepts a caller-provided plaintext context. That call always applies bounded
+PPRG and the OpenDP output release/abstain mechanism before returning a model
+response. Configure its separate budget with
+`HP_RAG_DP_OUTPUT_EPSILON`, `HP_RAG_DP_OUTPUT_BUDGET_EPSILON`,
+`HP_RAG_OUTPUT_PRIVACY_MAX_ITERATIONS`, and
+`HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS`. These are research parameters,
+not GDPR-mandated values; do not use the embedding budget for output releases.

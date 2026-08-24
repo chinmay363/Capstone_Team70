@@ -8,12 +8,12 @@ from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.exceptions import ConfigurationError
-from hp_rag.generation import GenerationService, OllamaLLMProvider
+from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
 from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, PolicyRepository, RuleBasedPolicyEngine
-from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, PrivacyBudgetManager, ProtectedEmbeddingAttestor
+from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
 from hp_rag.retrieval import ContextReconstructionService, SecureRetrievalService
 from hp_rag.vector_index import FaissProtectedVectorIndex
@@ -43,6 +43,7 @@ class ProtectedRuntime:
     index: FaissProtectedVectorIndex
     retrieval: SecureRetrievalService
     context_reconstruction: ContextReconstructionService
+    response_privacy: ResponsePrivacyService
     generation: GenerationService
 
 
@@ -68,6 +69,8 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires OpenABE and MinIO configuration.")
         if not settings.ollama_base_url or not settings.embedding_model or not settings.ollama_model:
             raise ConfigurationError("Protected runtime requires configured Ollama embedding and generation models.")
+        if settings.dp_output_epsilon > settings.dp_output_budget_epsilon:
+            raise ConfigurationError("Protected runtime output privacy budget must fund one output operation.")
         if policies is None:
             raise ConfigurationError("Protected runtime requires an injected assigned-policy repository.")
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
@@ -131,11 +134,28 @@ class ProtectedRuntimeFactory:
             TenSEALCKKSProvider(dimension),
         )
         context_reconstruction = ContextReconstructionService(iam, retrieval, pep, storage, policies)
+        response_privacy = ResponsePrivacyService(
+            OpenDPOutputPrivacyProvider(),
+            PrivacyBudgetManager((
+                PrivacyBudget(
+                    f"output:{settings.dataset_name}",
+                    "output",
+                    settings.dp_output_budget_epsilon,
+                    delta_limit=0.0,
+                ),
+            )),
+            OutputPrivacyConfiguration(
+                settings.dp_output_epsilon,
+                settings.output_privacy_max_iterations,
+                settings.output_privacy_max_response_characters,
+            ),
+        )
         generation = GenerationService(
             context_reconstruction,
             OllamaLLMProvider(settings.ollama_base_url, settings.ollama_model),
+            response_privacy,
         )
-        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, generation)
+        return ProtectedRuntime(iam, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

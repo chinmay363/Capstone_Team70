@@ -15,6 +15,8 @@ from hp_rag.domain.models import (
     DocumentChunk,
     GenerationRequest,
     GenerationResult,
+    PrivacyBudget,
+    PrivacyOperation,
     Policy,
     PolicyDecision,
     PolicyRule,
@@ -37,6 +39,8 @@ from hp_rag.policy import (
 )
 from hp_rag.retrieval import ContextReconstructionResult, ContextReconstructionService, ProtectedRetrieval
 from hp_rag.query_protection import ProtectedQuery
+from hp_rag.privacy import OutputPrivacyConfiguration, PrivacyBudgetManager
+from hp_rag.generation import ResponsePrivacyService
 
 
 def user() -> User:
@@ -89,6 +93,19 @@ class CapturingProvider(LLMProvider):
     def generate(self, request_data: GenerationRequest) -> GenerationResult:
         self.requests.append(request_data)
         return GenerationResult(request_data.request_id, "Generated from authorized context.", "test-model")
+
+
+class ReleasingOutputPrivacyProvider:
+    def protect_output(self, result: GenerationResult, budget) -> tuple[GenerationResult, PrivacyOperation]:
+        return result, PrivacyOperation("test:output", "test_output_privacy", budget.epsilon_remaining, 0.0)
+
+
+def response_privacy() -> ResponsePrivacyService:
+    return ResponsePrivacyService(
+        ReleasingOutputPrivacyProvider(),  # type: ignore[arg-type]
+        PrivacyBudgetManager((PrivacyBudget("output:enron", "output", 10.0, delta_limit=0.0),)),
+        OutputPrivacyConfiguration(1.0, 3, 4000),
+    )
 
 
 class StaticSecureRetrieval:
@@ -150,7 +167,7 @@ def test_generation_service_uses_only_phase13_context_and_returns_provenance() -
         ContextReconstructionResult("request-generation", (allowed.chunk_id,), (allowed,))
     )
     provider = CapturingProvider()
-    service = GenerationService(reconstruction, provider)  # type: ignore[arg-type]
+    service = GenerationService(reconstruction, provider, response_privacy())  # type: ignore[arg-type]
 
     result = service.generate(retrieval_request(), "credential", (1.0, 0.0))
 
@@ -166,7 +183,7 @@ def test_generation_service_uses_only_phase13_context_and_returns_provenance() -
 def test_generation_service_never_calls_ollama_without_phase13_authorized_context() -> None:
     reconstruction = StubContextReconstruction(ContextReconstructionResult("request-generation", (), ()))
     provider = CapturingProvider()
-    service = GenerationService(reconstruction, provider)  # type: ignore[arg-type]
+    service = GenerationService(reconstruction, provider, response_privacy())  # type: ignore[arg-type]
 
     result = service.generate(retrieval_request(), "credential", (1.0, 0.0))
 
@@ -179,7 +196,7 @@ def test_generation_service_never_calls_ollama_without_phase13_authorized_contex
 def test_generation_service_propagates_phase13_authorization_failure_without_provider_call() -> None:
     reconstruction = StubContextReconstruction(AuthorizationDeniedError("candidate denied"))
     provider = CapturingProvider()
-    service = GenerationService(reconstruction, provider)  # type: ignore[arg-type]
+    service = GenerationService(reconstruction, provider, response_privacy())  # type: ignore[arg-type]
 
     with pytest.raises(AuthorizationDeniedError):
         service.generate(retrieval_request(), "credential", (1.0, 0.0))
@@ -237,7 +254,7 @@ def test_generation_service_integrates_iam_pep_kma_context_before_provider(tmp_p
         policies,
     )
     provider = CapturingProvider()
-    service = GenerationService(context, provider)
+    service = GenerationService(context, provider, response_privacy())
 
     result = service.generate(retrieval_request(), iam.issue_token(identity.user_id).access_token, (1.0, 0.0))
 

@@ -82,6 +82,9 @@ class Settings:
     dp_embedding_budget_epsilon: float
     dp_query_epsilon: float
     dp_output_epsilon: float
+    dp_output_budget_epsilon: float
+    output_privacy_max_iterations: int
+    output_privacy_max_response_characters: int
     kma_provider: str
     kma_master_key_reference: str | None
     he_provider: str
@@ -163,6 +166,15 @@ class Settings:
             dp_output_epsilon=_read_positive_float(
                 "HP_RAG_DP_OUTPUT_EPSILON", source.get("HP_RAG_DP_OUTPUT_EPSILON", "1.0")
             ),
+            dp_output_budget_epsilon=_read_positive_float(
+                "HP_RAG_DP_OUTPUT_BUDGET_EPSILON", source.get("HP_RAG_DP_OUTPUT_BUDGET_EPSILON", "10.0")
+            ),
+            output_privacy_max_iterations=_read_optional_positive_int(
+                "HP_RAG_OUTPUT_PRIVACY_MAX_ITERATIONS", source.get("HP_RAG_OUTPUT_PRIVACY_MAX_ITERATIONS", "3")
+            ) or 3,
+            output_privacy_max_response_characters=_read_optional_positive_int(
+                "HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS", source.get("HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS", "4000")
+            ) or 4000,
             kma_provider=source.get("HP_RAG_KMA_PROVIDER", "unconfigured"),
             kma_master_key_reference=source.get("HP_RAG_KMA_MASTER_KEY_REFERENCE"),
             he_provider=source.get("HP_RAG_HE_PROVIDER", "unconfigured"),

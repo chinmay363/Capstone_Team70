@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-08-24 — Phase 15 PPRG and output privacy
+
+- Added `ResponsePrivacyService` and `OutputSanitizer` to the authorization-
+  bound generation path. Responses validate active authorized citations, redact
+  PII indicators/source labels, and block secret or extraction disclosures
+  without including generated plaintext in failures.
+- Added `OpenDPOutputPrivacyProvider`: separately accounted Boolean Randomized
+  Response on the output release/abstain decision. It is documented as a
+  release-decision mechanism rather than semantic-text DP.
+- Added PPRG, privacy, security, configuration, and protected-generation tests.
+  Focused tests: **24 passed, 1 opt-in skip**; full Windows regression:
+  **96 passed, 8 gated external-provider skips**. The real Windows Ollama PPRG
+  smoke passed with the existing `llama3.2:1b` model: **1 passed**.
+- The Enron baseline was not changed; no baseline metric rerun was required.
+
 ## 2026-08-24 — Phase 14 Ollama generation
 
 - Added `GenerationService` and `OllamaLLMProvider` to the protected runtime.

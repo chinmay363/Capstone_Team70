@@ -51,3 +51,13 @@ policy-resolved context reconstruction boundary and passes only its authorized
 chunks to the configured local Ollama provider. The generated result carries
 non-content source citations derived from those chunks. Empty context does not
 invoke a model, and provider failures surface as fail-closed errors.
+
+## AD-009 — Bounded PPRG and explicit output-DP scope
+
+Every protected generated response is screened by `ResponsePrivacyService`
+before release. `OutputSanitizer` iterates no more than the configured limit,
+redacts structured PII, and blocks secret/extraction disclosures. A distinct
+OpenDP Boolean Randomized Response mechanism then privatizes the binary
+release/abstain decision under an output-only budget; it does not claim to make
+unbounded natural-language semantics differentially private. A DP abstention
+returns no citations.

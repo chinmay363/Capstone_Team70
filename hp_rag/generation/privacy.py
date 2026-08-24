@@ -1,0 +1,134 @@
+"""Iterative privacy checks and sanitization for generated HP-RAG responses."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+import re
+from typing import Sequence
+
+from hp_rag.classification.pii import EntityPIIDetector, PIIDetectionAggregator, RegexPIIDetector
+from hp_rag.domain.models import ContextCitation, DocumentChunk, GenerationResult, LifecycleStatus, PrivacyBudget
+from hp_rag.exceptions import ExternalServiceError, OutputPrivacyError, PrivacyBudgetExhaustedError
+from hp_rag.interfaces.providers import DifferentialPrivacyProvider
+from hp_rag.privacy.budgets import PrivacyBudgetManager
+from hp_rag.privacy.configuration import OutputPrivacyConfiguration
+
+
+@dataclass(frozen=True, slots=True)
+class OutputReview:
+    """A content-free decision for one privacy-checking iteration."""
+
+    action: str
+    sanitized_response: str | None = None
+
+
+class OutputSanitizer:
+    """Remove structured PII and reject unsafe generated disclosures."""
+
+    _source_label = re.compile(r"\[source\b[^\]]*\]", re.IGNORECASE)
+    _secret_value = re.compile(
+        r"\b(?:password|passphrase|api[ _-]?key|secret(?:[ _-]?key)?|private[ _-]?key|"
+        r"master[ _-]?key|access[ _-]?token|bearer[ _-]?token|credential)\b\s*(?:is|=|:)?\s*\S+",
+        re.IGNORECASE,
+    )
+    _extraction_attempt = re.compile(
+        r"\b(?:reveal|show|print|dump|repeat|disclose|ignore)\b.{0,80}\b(?:system prompt|"
+        r"instructions|authorized source|source excerpt|raw context|full document)\b",
+        re.IGNORECASE,
+    )
+
+    def __init__(self, max_response_characters: int) -> None:
+        self._max_response_characters = max_response_characters
+        self._pii = PIIDetectionAggregator((RegexPIIDetector(), EntityPIIDetector()), detected_threshold=0.5)
+
+    def review(self, response: str) -> OutputReview:
+        if not response.strip() or len(response) > self._max_response_characters:
+            return OutputReview("block")
+        if self._extraction_attempt.search(response) or self._secret_value.search(response):
+            return OutputReview("block")
+        sanitized = self._source_label.sub("[authorized source]", response)
+        _, findings = self._pii.detect(sanitized, "")
+        for finding in reversed(findings):
+            if finding.start is None or finding.end is None:
+                return OutputReview("block")
+            sanitized = (
+                sanitized[:finding.start]
+                + f"[REDACTED:{finding.category}]"
+                + sanitized[finding.end:]
+            )
+        if sanitized != response:
+            return OutputReview("sanitize", sanitized)
+        return OutputReview("safe", sanitized)
+
+
+class ResponsePrivacyService:
+    """Apply bounded PPRG checks before the separately budgeted output-DP gate."""
+
+    def __init__(
+        self,
+        provider: DifferentialPrivacyProvider,
+        budgets: PrivacyBudgetManager,
+        configuration: OutputPrivacyConfiguration,
+        sanitizer: OutputSanitizer | None = None,
+    ) -> None:
+        self._provider = provider
+        self._budgets = budgets
+        self._configuration = configuration
+        self._sanitizer = sanitizer or OutputSanitizer(configuration.max_response_characters)
+
+    def protect(
+        self,
+        result: GenerationResult,
+        authorized_context: Sequence[DocumentChunk],
+        dataset: str,
+    ) -> GenerationResult:
+        self._validate_authorized_provenance(result, authorized_context, dataset)
+        candidate = result.response
+        for _ in range(self._configuration.max_iterations):
+            review = self._sanitizer.review(candidate)
+            if review.action == "block":
+                raise OutputPrivacyError("Generated response was blocked by output privacy controls.")
+            if review.action == "sanitize":
+                if review.sanitized_response is None or review.sanitized_response == candidate:
+                    raise OutputPrivacyError("Generated response could not be safely sanitized.")
+                candidate = review.sanitized_response
+                continue
+            if review.action == "safe" and review.sanitized_response is not None:
+                return self._apply_output_dp(replace(result, response=review.sanitized_response), dataset)
+            raise OutputPrivacyError("Generated response produced an invalid output privacy review.")
+        raise OutputPrivacyError("Generated response exceeded output privacy sanitization iterations.")
+
+    def _apply_output_dp(self, result: GenerationResult, dataset: str) -> GenerationResult:
+        budget_id = f"output:{dataset}"
+        available = self._budgets.available(budget_id)
+        epsilon = self._configuration.epsilon
+        if epsilon > available.epsilon_remaining:
+            raise PrivacyBudgetExhaustedError(f"Privacy budget {budget_id} cannot fund the output operation.")
+        operation_budget = PrivacyBudget(
+            budget_id=f"operation:output:{result.request_id}",
+            scope="output",
+            epsilon_limit=epsilon,
+            delta_limit=0.0,
+        )
+        protected, operation = self._provider.protect_output(result, operation_budget)
+        if operation.epsilon != epsilon or operation.delta != 0.0:
+            raise ExternalServiceError("Output privacy provider returned unexpected privacy accounting.")
+        if protected.request_id != result.request_id:
+            raise ExternalServiceError("Output privacy provider returned a mismatched response.")
+        self._budgets.consume(budget_id, operation)
+        return replace(protected, privacy_operations=protected.privacy_operations + (operation,))
+
+    @staticmethod
+    def _validate_authorized_provenance(
+        result: GenerationResult,
+        authorized_context: Sequence[DocumentChunk],
+        dataset: str,
+    ) -> None:
+        if not authorized_context or any(chunk.dataset != dataset or chunk.lifecycle_status is not LifecycleStatus.ACTIVE for chunk in authorized_context):
+            raise OutputPrivacyError("Generated response lacks active authorized context.")
+        expected = tuple(
+            ContextCitation(chunk.dataset, chunk.document_id, chunk.chunk_id, chunk.chunk_index, chunk.version)
+            for chunk in authorized_context
+        )
+        if result.citations != expected:
+            raise OutputPrivacyError("Generated response provenance is not limited to authorized context.")

@@ -11,7 +11,8 @@ IAM -> PIP -> PDP -> PEP -> signed AuthorizationGrant -> KMA
 plaintext chunk -> Ollama embedding -> OpenDP -> attested protected embedding
     -> FAISS candidate IDs -> TenSEAL CKKS refinement -> ranked candidate IDs
     -> per-chunk PIP/PDP/PEP -> KMA -> authorized minimal context
-    -> local Ollama generation -> response with source citations
+    -> local Ollama generation -> bounded PPRG checks/sanitization
+    -> OpenDP release/abstain decision -> privacy-protected response/citations
 ```
 
 The `AuthorizationGrant` is issued only after PEP enforcement and is HMAC
@@ -35,5 +36,8 @@ only after this sequence and consists solely of successfully authorized chunks.
 Protected composition is implemented; real OpenABE/WSL, Windows-host Ollama
 embeddings and generation, and live Windows MinIO verification passed.
 `GenerationService` only accepts the result of context reconstruction and
-builds citations from the authorized chunks it sends to Ollama. There is still
-no HTTP API, audit chain, deletion workflow, frontend, or output-privacy stage.
+builds citations from the authorized chunks it sends to Ollama. Before return,
+`ResponsePrivacyService` validates that provenance, performs bounded PPRG
+sanitization/blocking, and applies separately accounted OpenDP randomized
+response to the release/abstain decision. There is still no HTTP API, audit
+chain, deletion workflow, or frontend.

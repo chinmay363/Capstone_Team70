@@ -25,6 +25,11 @@ unencrypted local storage.
   output, while citations are derived from the same chunk identities. Provider
   failures and malformed responses fail closed; plaintext context and secrets
   are not logged or persisted by the generation provider.
+- Every generated result is provenance-validated against the active authorized
+  chunks before it leaves `GenerationService`. Bounded PPRG redacts detected
+  PII and reflected source labels, blocks secrets and extraction-style output,
+  then runs the output-DP release gate. Privacy failures expose neither raw
+  output, citations, secret values, nor debug data.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, or cross-process security boundary. OpenABE, MinIO,
