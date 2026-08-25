@@ -35,6 +35,10 @@ class HP_RAGApplication:
         return cls(Settings.from_environment())
 
     def start(self) -> ApplicationStatus:
+        if self._settings.ablation_variant:
+            raise ConfigurationError(
+                "HP_RAG_ABLATION_VARIANT is experiment-only and cannot start the normal application."
+            )
         if self._settings.protected_mode:
             raise ConfigurationError(
                 "Protected mode requires ProtectedRuntimeFactory with injected secrets and real providers."

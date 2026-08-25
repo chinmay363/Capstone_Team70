@@ -56,6 +56,13 @@ unencrypted local storage.
   authoritative for every user/admin route. API serializers omit plaintext,
   policy rules, key IDs/material, credentials, capabilities, embeddings,
   raw audit metadata, and provider/debug logs.
+- Phase 21 intermediate ABE/DP/HE configurations are experiment-adapter-only
+  and never production runtime selections. Both `HP_RAGApplication` and
+  `ProtectedRuntimeFactory` reject `HP_RAG_ABLATION_VARIANT`; the only full
+  HP-RAG condition observes normal all-layer composition. Ablation result
+  records are append-only and content-minimized to numeric measurements, which
+  prevents protected content or key material from being written as experiment
+  data.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, cross-process security boundary, or immutable audit

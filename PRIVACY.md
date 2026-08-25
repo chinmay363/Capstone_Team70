@@ -50,3 +50,14 @@ encryption, transient embedding, DP protection, and FAISS attestation. The
 version/operation journals and audit events retain non-content identifiers and
 state only; an `updating` version is denied before any context decrypt. This is
 not model fine-tuning or a claim of model-weight unlearning.
+
+## Phase 21 experiment boundary
+
+Ablation conditions that omit embedding DP, query minimization, or PPRG are
+research-only configurations and are explicitly marked as such in immutable
+experiment manifests. They cannot be set on `ProtectedRuntimeFactory` or the
+normal application. Experiment result artifacts accept only numeric per-query
+metrics, so prompts, responses, plaintext chunks, raw embeddings, DEKs, and
+secrets cannot be recorded as ablation evidence. Missing privacy/grounding
+measurements are reported as unavailable rather than inferred from a variant's
+configuration.

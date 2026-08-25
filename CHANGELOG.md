@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-08-25 — Phase 21 ablation studies framework
+
+- Added an immutable, fingerprinted catalog for baseline, ABE, ABE+DP,
+  ABE+DP+HE, and full HP-RAG conditions, plus named layer comparisons and an
+  append-only, content-minimized result recorder.
+- Added Phase 21 isolation checks: an ablation environment marker is rejected
+  by both normal application startup and protected runtime composition, and a
+  disabled layer cannot be reported as measured.
+- Imported the historical 100-query baseline result read-only into a safe
+  Phase 21 result artifact. No intermediate or full protected ablation result
+  was fabricated or extrapolated.
+
 ## 2026-08-25 — Phase 20 baseline RAG reproducibility
 
 - Preserved the Enron baseline as a standalone plaintext control and added an

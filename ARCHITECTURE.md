@@ -29,6 +29,23 @@ artifacts, a configuration/sample fingerprint, retrieval metrics, answer
 metrics, and latency metrics. This preserves its role as the non-private
 experimental control rather than presenting it as a reduced HP-RAG path.
 
+## Ablation experiment isolation
+
+`hp_rag.experiments` is an experiment catalog and append-only result recorder,
+not a second runtime composition path. Its five fingerprinted conditions are
+the independent baseline, baseline+ABE, baseline+ABE+DP,
+baseline+ABE+DP+HE, and full HP-RAG. The intermediate reduced-layer conditions
+must be supplied by explicit experiment adapters that reuse existing providers;
+they never flow through `ProtectedRuntimeFactory`. Full HP-RAG measurements
+observe the ordinary protected runtime without changing its configuration.
+
+Results retain only dataset/version, configuration fingerprint, aggregate
+metrics, and numeric non-content per-query measurements. `HP_RAG_ABLATION_VARIANT`
+is rejected by both the normal application and protected factory. Thus no
+environment setting can accidentally start a production request path with
+ABE, DP, CKKS, authorization/context reconstruction, PPRG, audit, or lifecycle
+layers disabled.
+
 ## Continual learning and version replacement
 
 `runtime.continual_learning.ingest(request_id, document, requested_by,

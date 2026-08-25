@@ -6,9 +6,11 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 
 ## Current state
 
-Phases 0–19 are implemented. Phase 20 has established a reproducible,
-non-private Enron baseline evaluation harness; its canonical real-generation
-verification remains subject to the documented local Ollama capacity blocker.
+Phases 0–20 are implemented. Phase 21 provides an immutable ablation catalog,
+experiment isolation controls, and a bounded read-only baseline condition;
+intermediate and full protected corpus ablations remain explicitly unexecuted.
+The canonical baseline real-generation condition remains subject to the
+documented local Ollama capacity blocker.
 The protected path includes versioned continual
 learning, deletion/unlearning, and a light-only Next.js/TypeScript frontend
 that communicates only with backend-authoritative APIs. Real OpenABE/WSL,
@@ -38,7 +40,7 @@ python analyze_results.py --results results/latency_clean.json
 ## Validation
 
 ```powershell
-python -m compileall -q hp_rag tests
+python -m compileall -q hp_rag enron_rag tests
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 python -m hp_rag

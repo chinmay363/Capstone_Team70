@@ -101,6 +101,7 @@ class Settings:
     iam_token_ttl: timedelta
     iam_token_signing_key_reference: str | None
     application_port: int
+    ablation_variant: str | None
 
     @property
     def dataset_root(self) -> Path:
@@ -191,6 +192,7 @@ class Settings:
             iam_token_ttl=timedelta(seconds=iam_ttl_seconds),
             iam_token_signing_key_reference=source.get("HP_RAG_IAM_TOKEN_SIGNING_KEY_REFERENCE"),
             application_port=port,
+            ablation_variant=source.get("HP_RAG_ABLATION_VARIANT") or None,
         )
         if not settings.dataset_name:
             raise ConfigurationError("HP_RAG_DATASET must not be empty.")

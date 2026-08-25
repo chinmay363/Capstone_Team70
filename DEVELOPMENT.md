@@ -129,6 +129,32 @@ environment overrides for a new corpus/index/result location. Do not substitute
 an available Ollama model for the configured baseline model without recording
 the experimental deviation and keeping its result separately named.
 
+## Phase 21 ablation experiments
+
+The ablation catalog is not a protected-runtime setting. Do not set
+`HP_RAG_ABLATION_VARIANT` for an application or factory: both fail closed if it
+is present. Write the immutable condition catalog and import the validated
+historical baseline result without modifying its source file:
+
+```powershell
+python -m hp_rag.experiments.ablations write-catalog --output var/experiments/phase21/phase21-catalog.json
+python -m hp_rag.experiments.ablations import-baseline --source-results enron_rag/results/latency_clean.json --content-id-map enron_rag/index/content_clusters.json --output-dir var/experiments/phase21/results --experiment-id phase21_baseline_latency_clean
+```
+
+Use a unique experiment ID for every adapter execution. The adapter must call
+only the existing services listed in the selected catalog condition and emit
+numeric/non-content metrics. Persist those metrics atomically and append-only:
+
+```powershell
+python -m hp_rag.experiments.ablations record-measurements --variant full_hp_rag --measurements <adapter-noncontent-metrics.json> --output-dir var/experiments/phase21/results --experiment-id <unique-run-id> --dataset enron --dataset-version enron_qa_0922
+```
+
+The recorder rejects overwrite, protected payload field names, nonnumeric
+per-query data, and a metric marked available for a disabled layer (for
+example CKKS latency in the ABE+DP condition). `var/experiments/` is generated
+research evidence and is deliberately not committed; retain it under the
+project's controlled experiment storage.
+
 ## Phase 19 frontend and API
 
 The light-only Next.js frontend is in `frontend/`:

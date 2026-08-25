@@ -36,3 +36,9 @@
 - The verified frontend install reports three high-severity npm audit advisories
   in the pinned dependency graph. They require a separately reviewed dependency
   upgrade and were not changed as part of this Phase 19 verification remediation.
+- Phase 21 has a verified immutable ablation catalog and a read-only 100-query
+  baseline import, but no real `baseline_abe`, `baseline_abe_dp`,
+  `baseline_abe_dp_he`, or `full_hp_rag` corpus experiment has yet run. Those
+  require a provisioned protected Enron workload and explicit adapters around
+  the already verified real providers; configuration, unit coverage, or prior
+  provider smoke results are not performance/utility/privacy measurements.

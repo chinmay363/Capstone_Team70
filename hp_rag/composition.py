@@ -69,6 +69,10 @@ class ProtectedRuntimeFactory:
         policies: PolicyRepository | None = None,
         ingestion: DocumentIngestionService | None = None,
     ) -> ProtectedRuntime:
+        if settings.ablation_variant:
+            raise ConfigurationError(
+                "HP_RAG_ABLATION_VARIANT is experiment-only and cannot compose the protected runtime."
+            )
         if not settings.protected_mode:
             raise ConfigurationError("Protected runtime composition requires HP_RAG_PROTECTED_MODE=true.")
         if settings.storage_provider != "minio":

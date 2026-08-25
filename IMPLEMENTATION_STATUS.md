@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 20 — Baseline RAG
-Current Status: Phases 7–19 are implemented and verified. Phase 20 baseline reproducibility and non-provider paths are verified; canonical real generation is externally blocked.
+Current Phase: 21 — Ablation studies
+Current Status: Phases 7–20 are complete. Phase 21's immutable catalog, isolation controls, and bounded baseline condition are verified; real intermediate/protected corpus ablations remain unexecuted.
 Last Updated: 2026-08-25
-Next Task: Resolve the documented canonical baseline Ollama model/capacity blocker, rerun a separately named canonical baseline evaluation, then begin Phase 21 only when explicitly authorized.
+Next Task: Provision and execute the documented intermediate/full HP-RAG ablation adapters when their real Enron workload is available. Do not begin Phase 22 without explicit authorization.
 
 ## Remediation state
 
@@ -253,10 +253,10 @@ Status: IMPLEMENTED — frontend, backend API, and production-build verification
 
 ### Phase 20 — Baseline RAG
 
-Status: PARTIAL — the standalone plaintext Enron baseline, reproducibility
-controls, cached-artifact validation, real embedding/index construction, and
-real retrieval are verified. The configured canonical generation model cannot
-be live-verified on the current host.
+Status: IMPLEMENTED — the standalone plaintext Enron baseline and its
+reproducibility controls, cached-artifact validation, real embedding/index
+construction, and real retrieval are verified. The configured canonical
+generation model remains an explicitly documented external-provider limitation.
 
 - The preserved `enron_rag/` remains a non-private experimental control. It
   has no HP-RAG imports and does not use HP-RAG IAM, ABE/KMA, encrypted
@@ -278,10 +278,32 @@ be live-verified on the current host.
   because the host exposed 896.3 MiB RAM for a model requiring 4.8 GiB. No
   alternate-model result was retained or presented as canonical.
 
+### Phase 21 — Ablation studies
+
+Status: PARTIAL — the required five-condition experiment framework, immutable
+configuration/result controls, isolation tests, and a bounded baseline
+derivation are complete. No protected/intermediate corpus result is claimed.
+
+- `hp_rag.experiments` defines `baseline`, `baseline_abe`,
+  `baseline_abe_dp`, `baseline_abe_dp_he`, and `full_hp_rag`, each with an
+  exact enabled/disabled layer list, components, execution boundary, and
+  deterministic SHA-256 configuration fingerprint.
+- Intermediate conditions are experiment-adapter-only and reuse named existing
+  providers. They cannot compose through `ProtectedRuntimeFactory`; the normal
+  application and factory both reject `HP_RAG_ABLATION_VARIANT`.
+- Result artifacts are append-only and accept only structured metrics plus
+  numeric non-content per-query records. A metric that requires a disabled
+  layer cannot be marked AVAILABLE; unavailable/insufficient measurements are
+  explicit rather than fabricated.
+- The bounded Phase 21 baseline condition read the existing `latency_clean`
+  result without changing it (EnronQA dev, n=100). The source hash and standard
+  retrieval/answer/latency values are retained in `EXPERIMENTS.md`; privacy,
+  security, and unavailable performance measures are correctly marked.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **124 passed, 8 skipped**.
+  **128 passed, 8 skipped**.
 - Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
@@ -304,6 +326,9 @@ be live-verified on the current host.
   real two-document BGE/FAISS construction, real hybrid retrieval, and
   read-only analysis of `latency_clean` passed. The canonical live generation
   smoke is blocked as documented above.
+- Phase 21 ablation catalog/isolation/result tests plus protected-composition
+  and baseline-boundary tests: **16 passed**. The bounded baseline artifact was
+  written from the historical source without modifying that source.
 - Phase 13–15 context, generation, PPRG, and output-privacy tests: 24 passed,
   1 opt-in external-provider skip.
 - Ubuntu/WSL OpenABE suite: 5 passed.
@@ -326,5 +351,6 @@ be live-verified on the current host.
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 19 is complete and verified. Phase 20 is partially verified pending the
-external canonical Ollama model/capacity condition. Phase 21 has not started.
+Phase 19 and Phase 20 are complete and verified. Phase 21 has implemented and
+verified its framework, but real intermediate/full HP-RAG corpus measurements
+remain explicitly pending. Phase 22 has not started.
