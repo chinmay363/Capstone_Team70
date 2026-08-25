@@ -61,3 +61,9 @@ metrics, so prompts, responses, plaintext chunks, raw embeddings, DEKs, and
 secrets cannot be recorded as ablation evidence. Missing privacy/grounding
 measurements are reported as unavailable rather than inferred from a variant's
 configuration.
+
+The bounded real Phase 21 execution used OpenDP for embedding protection in
+the DP conditions and the output release gate in full HP-RAG. It records only
+epsilon consumption (2.0 for embedding-only conditions and 4.0 total for the
+full two-query run), never a protected embedding, response, or DP random draw.
+These values are execution evidence, not a semantic privacy-leakage score.

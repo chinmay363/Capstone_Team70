@@ -7,17 +7,17 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows backend result: **128 passed, 8 skipped**.
+Windows backend result: **129 passed, 8 skipped**.
 
-- Phase 21 focused ablation tests: **4 passed**; affected ablation,
-  protected-composition, and baseline-boundary coverage: **16 passed**. They
+- Phase 21 focused ablation tests: **5 passed**. They
   cover the required five fingerprinted variants/layer chain, append-only
   content-minimized result recording, historical baseline read-only derivation,
   disabled-layer metric rejection, and normal application/protected-factory
-  rejection of an ablation environment marker. The representative Phase 21
-  baseline condition derived numeric-only records from the historical EnronQA
-  dev `n=100` source; no intermediate/full protected ablation result was
-  executed or inferred.
+  rejection of an ablation environment marker, and seeded opaque Enron workload
+  selection. The historical EnronQA dev `n=100` baseline artifact remains
+  read-only. A separate real `n=2`, seed-21 workload executed all four
+  protected conditions through OpenABE, MinIO, Ollama, OpenDP, and TenSEAL;
+  result artifacts contain only numeric metrics and no protected payloads.
 
 - Phase 19 backend API contract tests cover the backend-only query handoff,
   missing-bearer rejection, backend admin denial despite a frontend route, and

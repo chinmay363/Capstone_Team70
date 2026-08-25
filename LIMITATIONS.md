@@ -36,9 +36,14 @@
 - The verified frontend install reports three high-severity npm audit advisories
   in the pinned dependency graph. They require a separately reviewed dependency
   upgrade and were not changed as part of this Phase 19 verification remediation.
-- Phase 21 has a verified immutable ablation catalog and a read-only 100-query
-  baseline import, but no real `baseline_abe`, `baseline_abe_dp`,
-  `baseline_abe_dp_he`, or `full_hp_rag` corpus experiment has yet run. Those
-  require a provisioned protected Enron workload and explicit adapters around
-  the already verified real providers; configuration, unit coverage, or prior
-  provider smoke results are not performance/utility/privacy measurements.
+- Phase 21 has real bounded (`n=2`) protected measurements for
+  `baseline_abe`, `baseline_abe_dp`, `baseline_abe_dp_he`, and `full_hp_rag`,
+  but this is an integration-scale workload, not a statistically meaningful
+  full-corpus study. The existing historical 100-query baseline result remains
+  unchanged and is not a directly matched sample.
+- OpenDP makes protected embedding releases randomized; the recorded workload
+  seed reproduces selection, not every noisy numeric result. Full HP-RAG does
+  not currently expose an internal CKKS refinement timer, so it is correctly
+  `NOT_MEASURED` for that condition. Answer relevance/faithfulness and output
+  privacy leakage require a separately governed human or adversarial protocol
+  and are not inferred from this two-query run.

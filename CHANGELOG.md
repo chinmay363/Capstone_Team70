@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-08-25 — Phase 21 real protected ablation verification
+
+- Added a seeded, bounded Enron workload adapter that invokes the existing
+  OpenABE, MinIO, Ollama, OpenDP, TenSEAL, KMA, policy, retrieval, context,
+  generation, and PPRG implementations without a production runtime toggle.
+- Executed and recorded content-free real-provider results for ABE, ABE+DP,
+  ABE+DP+HE, and full HP-RAG (`n=2`); preserved the historical baseline
+  artifact and metrics unchanged.
+- Corrected full-condition timing attribution so retrieval, reconstruction,
+  generation path, and end-to-end measurements are distinct; unavailable
+  internal CKKS timing is recorded as `NOT_MEASURED`, never zero.
+
 ## 2026-08-25 — Phase 21 ablation studies framework
 
 - Added an immutable, fingerprinted catalog for baseline, ABE, ABE+DP,
@@ -9,8 +21,7 @@
   by both normal application startup and protected runtime composition, and a
   disabled layer cannot be reported as measured.
 - Imported the historical 100-query baseline result read-only into a safe
-  Phase 21 result artifact. No intermediate or full protected ablation result
-  was fabricated or extrapolated.
+  Phase 21 result artifact; no baseline result was fabricated or extrapolated.
 
 ## 2026-08-25 — Phase 20 baseline RAG reproducibility
 

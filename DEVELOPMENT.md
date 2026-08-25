@@ -141,19 +141,29 @@ python -m hp_rag.experiments.ablations write-catalog --output var/experiments/ph
 python -m hp_rag.experiments.ablations import-baseline --source-results enron_rag/results/latency_clean.json --content-id-map enron_rag/index/content_clusters.json --output-dir var/experiments/phase21/results --experiment-id phase21_baseline_latency_clean
 ```
 
-Use a unique experiment ID for every adapter execution. The adapter must call
-only the existing services listed in the selected catalog condition and emit
-numeric/non-content metrics. Persist those metrics atomically and append-only:
+The bounded real-provider adapter calls only the existing services listed in
+the selected catalog condition and emits numeric/non-content metrics. Supply
+MinIO credentials through the local secret configuration (do not put them in
+the command, source, or result artifact), configure the verified providers,
+then execute an immutable condition:
 
 ```powershell
-python -m hp_rag.experiments.ablations record-measurements --variant full_hp_rag --measurements <adapter-noncontent-metrics.json> --output-dir var/experiments/phase21/results --experiment-id <unique-run-id> --dataset enron --dataset-version enron_qa_0922
+$env:HP_RAG_OLLAMA_BASE_URL='http://127.0.0.1:11434'
+$env:HP_RAG_EMBEDDING_MODEL='llama3.2:1b'
+$env:HP_RAG_OLLAMA_MODEL='llama3.2:1b' # full_hp_rag only
+$env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
+$env:HP_RAG_MINIO_BUCKET='hp-rag-phase21'
+$env:HP_RAG_MINIO_SECURE='false'
+$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
+python -m hp_rag.experiments.workload --variant full_hp_rag --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21/full_hp_rag --output-dir var/experiments/phase21/results
 ```
 
-The recorder rejects overwrite, protected payload field names, nonnumeric
-per-query data, and a metric marked available for a disabled layer (for
-example CKKS latency in the ABE+DP condition). `var/experiments/` is generated
-research evidence and is deliberately not committed; retain it under the
-project's controlled experiment storage.
+The sample is selected reproducibly from EnronQA development data by seed but
+the real OpenDP release is randomized. The recorder rejects overwrite,
+protected payload field names, nonnumeric per-query data, and a metric marked
+available for a disabled layer. `var/experiments/` is generated research
+evidence and is deliberately not committed; retain it under the project's
+controlled experiment storage.
 
 ## Phase 19 frontend and API
 

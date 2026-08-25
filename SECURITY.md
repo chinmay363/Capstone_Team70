@@ -63,6 +63,10 @@ unencrypted local storage.
   records are append-only and content-minimized to numeric measurements, which
   prevents protected content or key material from being written as experiment
   data.
+- The bounded Phase 21 protected runs used real OpenABE, MinIO, OpenDP,
+  TenSEAL, and Ollama providers. Their temporary encrypted objects were
+  removed and temporary KMA keys revoked/destroyed after successful execution;
+  artifacts preserve only numeric evidence and configuration fingerprints.
 
 The local file root key and in-process capability boundary are prototype
 controls, not an HSM, KMS, cross-process security boundary, or immutable audit

@@ -17,6 +17,7 @@ from hp_rag.experiments.ablations import (
     build_recorded_result,
     build_baseline_historical_result,
 )
+from hp_rag.experiments.workload import load_enron_workload
 from hp_rag.identity import InMemoryUserRepository
 from hp_rag.kma import InMemoryProtectedKeyRepository
 
@@ -130,3 +131,20 @@ def test_disabled_layer_cannot_be_reported_as_measured() -> None:
             1,
             (AblationMetric("he_latency", 0.01, "seconds"),),
         )
+
+
+def test_bounded_enron_workload_selection_is_seeded_and_opaque(tmp_path) -> None:
+    (tmp_path / "dev_documents.json").write_text(json.dumps([
+        {"doc_id": "secret/mail-a", "text": "one two three four"},
+        {"doc_id": "secret/mail-b", "text": "five six seven eight"},
+    ]), encoding="utf-8")
+    (tmp_path / "dev_qa.json").write_text(json.dumps([
+        {"gold_doc_id": "secret/mail-a", "question": "where one?", "answer": "one"},
+        {"gold_doc_id": "secret/mail-b", "question": "where five?", "answer": "five"},
+    ]), encoding="utf-8")
+    first = load_enron_workload(tmp_path, 2, 21, max_words=2)
+    second = load_enron_workload(tmp_path, 2, 21, max_words=2)
+    assert first == second
+    assert all(item.document.document_id.startswith("phase21-") for item in first)
+    assert all("secret/mail" not in item.document.document_id for item in first)
+    assert all(len(item.document.content.split()) == 2 for item in first)

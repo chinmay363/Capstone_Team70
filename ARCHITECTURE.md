@@ -46,6 +46,13 @@ environment setting can accidentally start a production request path with
 ABE, DP, CKKS, authorization/context reconstruction, PPRG, audit, or lifecycle
 layers disabled.
 
+The bounded Phase 21 adapter is the sole workload bridge for the intermediate
+conditions. It invokes existing encrypted storage/KMA/OpenABE/MinIO,
+embedding/OpenDP/protected-FAISS, and TenSEAL services directly; the full
+condition invokes the normal IAM/PEP/context/generation/PPRG path. It cannot
+be selected by application configuration and persists only aggregate and
+numeric non-content evidence.
+
 ## Continual learning and version replacement
 
 `runtime.continual_learning.ingest(request_id, document, requested_by,

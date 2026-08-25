@@ -1,9 +1,9 @@
 # Implementation Status
 
 Current Phase: 21 — Ablation studies
-Current Status: Phases 7–20 are complete. Phase 21's immutable catalog, isolation controls, and bounded baseline condition are verified; real intermediate/protected corpus ablations remain unexecuted.
+Current Status: Phases 7–21 are complete. Phase 21 has real bounded Enron measurements for all four protected conditions and preserves the historical baseline unchanged.
 Last Updated: 2026-08-25
-Next Task: Provision and execute the documented intermediate/full HP-RAG ablation adapters when their real Enron workload is available. Do not begin Phase 22 without explicit authorization.
+Next Task: Do not begin Phase 22 without explicit authorization.
 
 ## Remediation state
 
@@ -280,9 +280,8 @@ generation model remains an explicitly documented external-provider limitation.
 
 ### Phase 21 — Ablation studies
 
-Status: PARTIAL — the required five-condition experiment framework, immutable
-configuration/result controls, isolation tests, and a bounded baseline
-derivation are complete. No protected/intermediate corpus result is claimed.
+Status: IMPLEMENTED — immutable configuration/isolation controls and a bounded
+real-provider Enron execution for every protected condition are verified.
 
 - `hp_rag.experiments` defines `baseline`, `baseline_abe`,
   `baseline_abe_dp`, `baseline_abe_dp_he`, and `full_hp_rag`, each with an
@@ -298,12 +297,23 @@ derivation are complete. No protected/intermediate corpus result is claimed.
 - The bounded Phase 21 baseline condition read the existing `latency_clean`
   result without changing it (EnronQA dev, n=100). The source hash and standard
   retrieval/answer/latency values are retained in `EXPERIMENTS.md`; privacy,
-  security, and unavailable performance measures are correctly marked.
+  security, and unavailable performance measures are correctly marked. It was
+  not rerun or reinterpreted.
+- A real seeded EnronQA development slice (`n=2`, seed `21`, 160 source words
+  maximum, one 256-word chunk per document) executed `baseline_abe`,
+  `baseline_abe_dp`, `baseline_abe_dp_he`, and `full_hp_rag` through the
+  verified OpenABE/MinIO/Ollama/OpenDP/TenSEAL implementations. The
+  content-free artifacts record Recall@2, Precision@2, MRR, NDCG@2, retrieval
+  and embedding latency, encrypted storage bytes, DP epsilon, CKKS refinement
+  where instrumented, and full generation/reconstruction/end-to-end metrics.
+- The full condition used normal IAM/PEP/KMA/encrypted storage/protected
+  retrieval/context/generation/PPRG composition. It did not expose a CKKS
+  stage timer, so that metric is `NOT_MEASURED`, never reported as zero.
 
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **128 passed, 8 skipped**.
+  **129 passed, 8 skipped**.
 - Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
@@ -351,6 +361,4 @@ derivation are complete. No protected/intermediate corpus result is claimed.
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 19 and Phase 20 are complete and verified. Phase 21 has implemented and
-verified its framework, but real intermediate/full HP-RAG corpus measurements
-remain explicitly pending. Phase 22 has not started.
+Phases 19–21 are complete and verified. Phase 22 has not started.
