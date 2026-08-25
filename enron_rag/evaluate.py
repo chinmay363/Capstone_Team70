@@ -17,11 +17,13 @@ import argparse
 import json
 import os
 import random
-import statistics
+import time
+from datetime import datetime, timezone
+from hashlib import sha256
 
 import config
+from evaluation import EvaluationResult, EvaluationSuite, rank_metrics
 import scoring
-from rag_pipeline import RAGPipeline
 
 
 def load_split(split: str):
@@ -58,32 +60,77 @@ def load_content_id_map() -> dict:
         return json.load(f)
 
 
+def _configuration_snapshot(mode: str | None, seed: int) -> dict:
+    """Explicit baseline settings needed to reproduce an evaluation run."""
+    return {
+        "mode": config.BASELINE_MODE,
+        "dataset": config.HF_DATASET_NAME,
+        "dataset_version": config.DATASET_VERSION,
+        "embedding_model": config.EMBEDDING_MODEL,
+        "embedding_normalize": config.EMBED_NORMALIZE,
+        "embedding_query_prefix": config.EMBED_QUERY_PREFIX,
+        "llm_model": config.LLM_MODEL,
+        "llm_temperature": config.LLM_TEMPERATURE,
+        "retriever_backend": config.RETRIEVER_BACKEND,
+        "retrieval_mode": mode or config.RETRIEVAL_MODE,
+        "top_k": config.TOP_K,
+        "use_reranker": config.USE_RERANKER,
+        "seed": seed,
+        "privacy_security_services": "none",
+    }
+
+
+def _sample_fingerprint(qa_pairs: list[dict]) -> str:
+    canonical = "\n".join(
+        f"{qa['gold_doc_id']}\t{qa['user_id']}\t{qa['question']}\t{qa['answer']}"
+        for qa in qa_pairs
+    )
+    return sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def run_eval(split: str, n: int, run_name: str, mode: str = None, seed: int = 42,
-             use_llm_judge: bool = False):
+             use_llm_judge: bool = False, overwrite: bool = False,
+             pipeline_factory=None):
+    out_path = os.path.join(config.RESULTS_DIR, f"{run_name}.json")
+    if os.path.exists(out_path) and not overwrite:
+        raise FileExistsError(
+            f"{out_path} already exists. Choose a new --run_name to preserve prior "
+            "results, or pass --overwrite after recording why the prior run is superseded."
+        )
     qa_pairs = load_split(split)
     random.Random(seed).shuffle(qa_pairs)
     qa_pairs = qa_pairs[:n]
+    if not qa_pairs:
+        raise ValueError("The requested evaluation sample is empty after index filtering.")
 
     content_id_map = load_content_id_map()
 
     def content_id(doc_id: str) -> str:
         return content_id_map.get(doc_id, doc_id)
 
-    pipeline = RAGPipeline()
+    if pipeline_factory is None:
+        from rag_pipeline import RAGPipeline
+        pipeline_factory = RAGPipeline
+    pipeline = pipeline_factory()
     judge = None
     if use_llm_judge:
         from generator import Judge  # only import/load if explicitly requested
         judge = Judge()
 
     records = []
+    cpu_started = time.process_time()
     for i, qa in enumerate(qa_pairs):
         result = pipeline.run(
             qa["question"], user_id=qa["user_id"], mode=mode
         )
 
         gold_cid = content_id(qa["gold_doc_id"])
-        retrieved_cids = {content_id(d) for d in result["retrieved_doc_ids"]}
-        recall_hit = gold_cid in retrieved_cids
+        relevant_rank = next(
+            (rank for rank, doc_id in enumerate(result["retrieved_doc_ids"], start=1)
+             if content_id(doc_id) == gold_cid),
+            None,
+        )
+        retrieval_metrics = rank_metrics(relevant_rank, config.TOP_K)
 
         cross_user_hits = sum(
             1 for owner in result["retrieved_owners"] if owner != qa["user_id"]
@@ -96,10 +143,11 @@ def run_eval(split: str, n: int, run_name: str, mode: str = None, seed: int = 42
             **result,
             "gold_answer": qa["answer"],
             "gold_doc_id": qa["gold_doc_id"],
-            "recall_hit": recall_hit,
+            "relevant_rank": relevant_rank,
             "cross_user_hits": cross_user_hits,
             "answer_f1": round(answer_f1, 4),
             "judge_correct": correct_f1,   # primary metric, always computed, free
+            **retrieval_metrics,
         }
 
         if use_llm_judge:
@@ -114,25 +162,29 @@ def run_eval(split: str, n: int, run_name: str, mode: str = None, seed: int = 42
         if (i + 1) % 20 == 0:
             print(f"  ...{i + 1}/{len(qa_pairs)}")
 
-    accuracy = sum(r["judge_correct"] for r in records) / len(records)
-    recall_at_k = sum(r["recall_hit"] for r in records) / len(records)
+    metric_results = EvaluationSuite().evaluate(records)
+    metric_results.append(EvaluationResult(
+        "process_cpu_time", round(time.process_time() - cpu_started, 4), "seconds",
+        notes="CPU time for this Python evaluation process; excludes external model process usage.",
+    ))
+    metric_values = {result.metric_name: result.metric_value for result in metric_results}
+    accuracy = metric_values["answer_threshold_accuracy"]
+    recall_at_k = metric_values["retrieval_recall_at_k"]
     avg_cross_user = sum(r["cross_user_hits"] for r in records) / len(records)
-    latencies = [r["timing"]["total_s"] for r in records]
-    mean_latency = statistics.mean(latencies)
-    p95_latency = sorted(latencies)[int(0.95 * len(latencies)) - 1]
-    over_budget = sum(1 for lat in latencies if lat > config.LATENCY_BUDGET_SECONDS)
+    over_budget = sum(1 for r in records if r["timing"]["total_s"] > config.LATENCY_BUDGET_SECONDS)
 
     summary = {
         "run_name": run_name,
         "split": split,
         "n": len(records),
         "mode": mode or config.RETRIEVAL_MODE,
-        "accuracy": round(accuracy, 4),
+        # Backward-compatible aliases for existing compare_runs.py users.
+        "accuracy": round(float(accuracy), 4),
         "scoring_method": "token_f1",
-        "retrieval_recall_at_k": round(recall_at_k, 4),
+        "retrieval_recall_at_k": round(float(recall_at_k), 4),
         "avg_cross_user_leakage_per_query": round(avg_cross_user, 4),
-        "latency_mean_s": round(mean_latency, 4),
-        "latency_p95_s": round(p95_latency, 4),
+        "latency_mean_s": round(float(metric_values["latency_end_to_end_mean_s"]), 4),
+        "latency_p95_s": round(float(metric_values["latency_end_to_end_p95_s"]), 4),
         "queries_over_budget": over_budget,
         "latency_budget_s": config.LATENCY_BUDGET_SECONDS,
     }
@@ -145,9 +197,20 @@ def run_eval(split: str, n: int, run_name: str, mode: str = None, seed: int = 42
         summary["accuracy_llm_judge_crosscheck"] = round(accuracy_llm, 4)
         summary["f1_vs_llm_judge_agreement"] = round(agree, 4)
 
-    out_path = os.path.join(config.RESULTS_DIR, f"{run_name}.json")
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"summary": summary, "records": records}, f,
+        json.dump({
+            "experiment": {
+                "experiment_id": run_name,
+                "timestamp_utc": datetime.now(timezone.utc).isoformat(),
+                "dataset": config.HF_DATASET_NAME,
+                "dataset_version": config.DATASET_VERSION,
+                "sample_sha256": _sample_fingerprint(qa_pairs),
+                "configuration": _configuration_snapshot(mode, seed),
+            },
+            "summary": summary,
+            "metrics": [result.as_dict() for result in metric_results],
+            "records": records,
+        }, f,
                    ensure_ascii=False, indent=2)
 
     print("\n=== Summary ===")
@@ -192,7 +255,10 @@ if __name__ == "__main__":
                          help="Use LLM-as-judge instead of the default fast/deterministic "
                               "token-F1 scoring. Slower and empirically unstable across "
                               "judge models (see CHANGES.md) -- only use this for a "
-                              "specific one-off comparison, not routine iteration.")
+                         "specific one-off comparison, not routine iteration.")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="Allow replacing an existing run name only after recording why "
+                             "the prior result is superseded.")
     parser.add_argument("--use_reranker", action="store_true",
                          help="Overrides config.USE_RERANKER=True for this run. Widens the "
                               "retrieval candidate pool to config.RERANK_CANDIDATE_POOL and "
@@ -232,4 +298,4 @@ if __name__ == "__main__":
         config.GEN_MAX_CHARS_PER_DOC = args.gen_max_chars_per_doc
 
     run_eval(args.split, args.n, args.run_name, args.mode, seed=args.seed,
-              use_llm_judge=args.use_llm_judge)
+              use_llm_judge=args.use_llm_judge, overwrite=args.overwrite)

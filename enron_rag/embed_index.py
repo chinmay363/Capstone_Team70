@@ -9,21 +9,37 @@ result." Building that seam now means Layer 1 (ABE) plugs in without
 touching the retrieval code path.
 """
 
+import argparse
 import json
+import os
 
-import faiss
 import numpy as np
-from sentence_transformers import SentenceTransformer
 
 import config
 from preprocess import clean_documents
 
 
-def build_index(documents: list[dict]):
+def build_index(documents: list[dict], model=None, faiss_module=None, overwrite: bool = False):
+    outputs = (config.FAISS_INDEX_PATH, config.EMBEDDINGS_PATH, config.METADATA_PATH, config.INDEX_MANIFEST_PATH)
+    existing = [path for path in outputs if os.path.exists(path)]
+    if existing and not overwrite:
+        raise FileExistsError(
+            f"Refusing to overwrite baseline index artifacts: {existing}. "
+            "Use a new ENRON_BASELINE_INDEX_DIR or pass --overwrite after preserving prior artifacts."
+        )
     documents = clean_documents(documents)
+    if config.MAX_DOCS is not None:
+        documents = documents[:config.MAX_DOCS]
+    if not documents:
+        raise ValueError("No non-empty documents are available for baseline indexing.")
+
+    if faiss_module is None:
+        import faiss as faiss_module
+    if model is None:
+        from sentence_transformers import SentenceTransformer
+        model = SentenceTransformer(config.EMBEDDING_MODEL)
 
     print(f"Loading embedding model: {config.EMBEDDING_MODEL}")
-    model = SentenceTransformer(config.EMBEDDING_MODEL)
 
     texts = [d["text"] for d in documents]
     print(f"Embedding {len(texts)} documents...")
@@ -36,10 +52,10 @@ def build_index(documents: list[dict]):
     embeddings = np.asarray(embeddings, dtype="float32")
 
     dim = embeddings.shape[1]
-    index = faiss.IndexFlatIP(dim)  # inner product == cosine sim, since normalized
+    index = faiss_module.IndexFlatIP(dim)  # inner product == cosine sim, since normalized
     index.add(embeddings)
 
-    faiss.write_index(index, config.FAISS_INDEX_PATH)
+    faiss_module.write_index(index, config.FAISS_INDEX_PATH)
     np.save(config.EMBEDDINGS_PATH, embeddings)
 
     # metadata order MUST match embedding row order -- FAISS returns row indices
@@ -55,14 +71,27 @@ def build_index(documents: list[dict]):
     with open(config.METADATA_PATH, "w", encoding="utf-8") as f:
         json.dump(metadata, f, ensure_ascii=False, indent=2)
 
+    with open(config.INDEX_MANIFEST_PATH, "w", encoding="utf-8") as f:
+        json.dump({
+            "dataset": config.HF_DATASET_NAME,
+            "dataset_version": config.DATASET_VERSION,
+            "documents": len(metadata),
+            "embedding_dimension": dim,
+            "embedding_model": config.EMBEDDING_MODEL,
+            "normalize_embeddings": config.EMBED_NORMALIZE,
+            "max_docs": config.MAX_DOCS,
+        }, f, indent=2, sort_keys=True)
+
     print(f"Index built: {index.ntotal} vectors, dim={dim}")
     print(f"Saved: {config.FAISS_INDEX_PATH}, {config.METADATA_PATH}, "
-          f"{config.EMBEDDINGS_PATH}")
+          f"{config.EMBEDDINGS_PATH} (manifest: {config.INDEX_MANIFEST_PATH})")
 
 
 if __name__ == "__main__":
-    import os
-
+    parser = argparse.ArgumentParser(description="Build the reproducible Enron baseline embedding index.")
+    parser.add_argument("--overwrite", action="store_true",
+                        help="Replace existing index artifacts only after preserving prior files.")
+    args = parser.parse_args()
     train_docs_path = os.path.join(config.DATA_DIR, "train_documents.json")
     if not os.path.exists(train_docs_path):
         raise FileNotFoundError(
@@ -72,4 +101,4 @@ if __name__ == "__main__":
     with open(train_docs_path, "r", encoding="utf-8") as f:
         documents = json.load(f)
 
-    build_index(documents)
+    build_index(documents, overwrite=args.overwrite)

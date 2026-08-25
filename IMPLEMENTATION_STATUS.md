@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 19 — Next.js frontend
-Current Status: Phases 7–19 are implemented and verified; Phases 7, 8, 14, and 15 have real-provider verification.
-Last Updated: 2026-08-24
-Next Task: Review the Phase 19 checkpoint. Phase 20 remains out of scope until explicitly authorized.
+Current Phase: 20 — Baseline RAG
+Current Status: Phases 7–19 are implemented and verified. Phase 20 baseline reproducibility and non-provider paths are verified; canonical real generation is externally blocked.
+Last Updated: 2026-08-25
+Next Task: Resolve the documented canonical baseline Ollama model/capacity blocker, rerun a separately named canonical baseline evaluation, then begin Phase 21 only when explicitly authorized.
 
 ## Remediation state
 
@@ -251,10 +251,37 @@ Status: IMPLEMENTED — frontend, backend API, and production-build verification
   value. Error envelopes are checked independently, so malformed successful
   responses fail safely rather than crossing the UI boundary as trusted data.
 
+### Phase 20 — Baseline RAG
+
+Status: PARTIAL — the standalone plaintext Enron baseline, reproducibility
+controls, cached-artifact validation, real embedding/index construction, and
+real retrieval are verified. The configured canonical generation model cannot
+be live-verified on the current host.
+
+- The preserved `enron_rag/` remains a non-private experimental control. It
+  has no HP-RAG imports and does not use HP-RAG IAM, ABE/KMA, encrypted
+  storage, DP, HE/CKKS, PPRG, authorization, or deletion paths.
+- `EvaluationMetric`, `EvaluationResult`, and `EvaluationSuite` provide
+  structured Recall@K, Precision@K, MRR, NDCG, Exact Match, token F1,
+  threshold accuracy, retrieval/generation/end-to-end latency, CPU time, and
+  explicit NOT_APPLICABLE results for unavailable grounding/memory metrics.
+  `analyze_results.py` derives the same measures from old results read-only.
+- New normalization, indexing, and evaluation runs write source/configuration
+  metadata and reject accidental overwrite by default. Baseline data, index,
+  and result locations can be configured independently through
+  `ENRON_BASELINE_*_DIR`.
+- The cached corpus/index validator confirmed 73,772 emails and 768-dimensional
+  FAISS/BM25 artifacts. A real two-document BGE embedding/FAISS build and a
+  real hybrid retrieval smoke passed without modifying historical artifacts.
+- `qwen2.5:7b-instruct` is the documented canonical generator and is absent.
+  The explicitly named `llama3.1:latest` smoke reached local Ollama but failed
+  because the host exposed 896.3 MiB RAM for a model requiring 4.8 GiB. No
+  alternate-model result was retained or presented as canonical.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **117 passed, 8 skipped**.
+  **124 passed, 8 skipped**.
 - Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
@@ -273,10 +300,14 @@ Status: IMPLEMENTED — frontend, backend API, and production-build verification
   `npm run build`: **passed**. The package lock and ESLint 9 flat configuration
   make the frontend dependency and lint setup reproducible.
 - Phase 19 backend API contract tests: **4 passed**.
+- Phase 20 baseline-focused tests: **7 passed**. Cached-artifact verification,
+  real two-document BGE/FAISS construction, real hybrid retrieval, and
+  read-only analysis of `latency_clean` passed. The canonical live generation
+  smoke is blocked as documented above.
 - Phase 13–15 context, generation, PPRG, and output-privacy tests: 24 passed,
   1 opt-in external-provider skip.
 - Ubuntu/WSL OpenABE suite: 5 passed.
-- `python -m compileall -q hp_rag tests`: passed.
+- `python -m compileall -q hp_rag enron_rag tests`: passed.
 - `python -m hp_rag`: passed in non-protected development mode.
 - Installed/imported providers: FAISS 1.15.0, OpenDP, TenSEAL 0.3.17, and
   MinIO 7.2.20.
@@ -295,4 +326,5 @@ Status: IMPLEMENTED — frontend, backend API, and production-build verification
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phase 19 is complete and verified. Phase 20 has not started.
+Phase 19 is complete and verified. Phase 20 is partially verified pending the
+external canonical Ollama model/capacity condition. Phase 21 has not started.

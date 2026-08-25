@@ -1,5 +1,25 @@
 # Baseline RAG improvements — what changed and why
 
+## Phase 20 baseline reproducibility checkpoint (2026-08-25)
+
+The baseline retrieval and generation path was deliberately preserved as a
+plaintext, non-private control. Phase 20 adds only packaging, reproducibility,
+evaluation, and validation infrastructure: environment-overridable baseline
+artifact paths; manifests for new normalized/index artifacts; explicit
+overwrite protection; structured metrics; and read-only analysis of existing
+run files. `tests/test_baseline_rag.py` enforces that baseline modules do not
+import `hp_rag`.
+
+The historical `latency_clean.json` run was analyzed without modifying it:
+its 100 dev records yield Recall@5 0.84, Precision@5 0.168, MRR 0.6582,
+NDCG@5 0.7041, threshold accuracy 0.73, and mean/p95 latency 2.4923/3.6687s.
+These are validated legacy results, not a newly generated experiment.
+
+The canonical `qwen2.5:7b-instruct` model was unavailable. An explicit
+available-model smoke (`llama3.1:latest`) reached local Ollama but received a
+capacity error (4.8 GiB required; 896.3 MiB available). No alternate result
+was saved, and no baseline number changed.
+
 Three fixes, sequenced by what you asked for: latency, retrieval/accuracy
 (reranking), scoring robustness. Every claim below is either (a) verified
 against `locked_final.json`, which you already have, or (b) explicitly

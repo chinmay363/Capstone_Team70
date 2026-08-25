@@ -101,6 +101,34 @@ same request identifier after a partial failure. The current implementation
 removes protected runtime representations and destroys per-chunk keys; it does
 not delete original dataset source files or claim model-weight unlearning.
 
+## Phase 20 Enron baseline
+
+The baseline is a separate plaintext comparison system. It must never import
+or use HP-RAG IAM, policy enforcement, encryption, ABE/KMA, OpenDP, CKKS,
+PPRG, or deletion services.
+
+```powershell
+cd enron_rag
+python -m pip install -r requirements.txt
+python verify_baseline.py
+python analyze_results.py --results results/latency_clean.json
+```
+
+The verified Windows/Python 3.12 dependency set pins Torch 2.10.0 with
+Torchvision 0.25.0; mixing the former with Torchvision 0.23.0 prevents
+SentenceTransformers from importing. For a new evaluation, first check the
+configured canonical Ollama model with `ollama list`, then use a new run name:
+
+```powershell
+python evaluate.py --split dev --n 100 --seed 42 --run_name baseline_YYYYMMDD
+```
+
+Evaluation, normalization, and index construction refuse to overwrite prior
+artifacts unless `--overwrite` is supplied. Prefer the `ENRON_BASELINE_*_DIR`
+environment overrides for a new corpus/index/result location. Do not substitute
+an available Ollama model for the configured baseline model without recording
+the experimental deviation and keeping its result separately named.
+
 ## Phase 19 frontend and API
 
 The light-only Next.js frontend is in `frontend/`:

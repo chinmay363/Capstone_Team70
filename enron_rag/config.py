@@ -12,9 +12,12 @@ import os
 # Paths
 # ==========================================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(BASE_DIR, "data")
-INDEX_DIR = os.path.join(BASE_DIR, "index")
-RESULTS_DIR = os.path.join(BASE_DIR, "results")
+# These default to the historical baseline locations.  Environment overrides
+# make a reproducible run portable without redirecting the baseline to HP-RAG
+# storage or importing any protected runtime component.
+DATA_DIR = os.environ.get("ENRON_BASELINE_DATA_DIR", os.path.join(BASE_DIR, "data"))
+INDEX_DIR = os.environ.get("ENRON_BASELINE_INDEX_DIR", os.path.join(BASE_DIR, "index"))
+RESULTS_DIR = os.environ.get("ENRON_BASELINE_RESULTS_DIR", os.path.join(BASE_DIR, "results"))
 
 for _d in (DATA_DIR, INDEX_DIR, RESULTS_DIR):
     os.makedirs(_d, exist_ok=True)
@@ -24,6 +27,7 @@ for _d in (DATA_DIR, INDEX_DIR, RESULTS_DIR):
 # HF repo: MichaelR207/enron_qa_0922
 # ==========================================================
 HF_DATASET_NAME = "MichaelR207/enron_qa_0922"
+DATASET_VERSION = os.environ.get("ENRON_BASELINE_DATASET_VERSION", "enron_qa_0922")
 SPLITS = ["train", "dev", "test"]
 
 # Confirmed schema (differs from the paper's prose description):
@@ -123,6 +127,7 @@ RETRIEVAL_MODE = "multi_user"   # "single_user" or "multi_user" (paper §5)
 FAISS_INDEX_PATH = os.path.join(INDEX_DIR, "enron_faiss.bin")
 METADATA_PATH = os.path.join(INDEX_DIR, "enron_metadata.json")
 EMBEDDINGS_PATH = os.path.join(INDEX_DIR, "enron_embeddings.npy")
+INDEX_MANIFEST_PATH = os.path.join(INDEX_DIR, "enron_index_manifest.json")
 
 # doc_id -> canonical content_id, from dedup.py. The Enron corpus has the
 # same email under multiple paths (sender's Sent Items, recipient's Inbox,
@@ -208,3 +213,4 @@ SHORT_GOLD_RECALL_THRESHOLD = 0.9
 # before/after privacy-layer benchmark table for your report.
 DEFAULT_RUN_NAME = "baseline"
 LATENCY_BUDGET_SECONDS = 5.0  # the target you already stated in your slides
+BASELINE_MODE = "baseline_non_private"

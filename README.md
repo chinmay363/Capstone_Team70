@@ -6,7 +6,10 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 
 ## Current state
 
-Phases 0–19 are implemented. The protected path includes versioned continual
+Phases 0–19 are implemented. Phase 20 has established a reproducible,
+non-private Enron baseline evaluation harness; its canonical real-generation
+verification remains subject to the documented local Ollama capacity blocker.
+The protected path includes versioned continual
 learning, deletion/unlearning, and a light-only Next.js/TypeScript frontend
 that communicates only with backend-authoritative APIs. Real OpenABE/WSL,
 Windows-host Ollama, and live Windows MinIO verification remain documented in
@@ -23,6 +26,14 @@ configuration check and rejects `HP_RAG_PROTECTED_MODE=true`.
 The existing `enron_rag` implementation remains the non-private comparison
 baseline. Its retrieval and generation behavior is not part of the HP-RAG
 privacy path.
+
+Its independent verification commands are:
+
+```powershell
+cd enron_rag
+python verify_baseline.py
+python analyze_results.py --results results/latency_clean.json
+```
 
 ## Validation
 

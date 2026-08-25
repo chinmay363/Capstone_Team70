@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-08-25 — Phase 20 baseline RAG reproducibility
+
+- Preserved the Enron baseline as a standalone plaintext control and added an
+  AST-backed test that forbids HP-RAG imports in its modules.
+- Added structured baseline evaluation metrics, reproducible configuration and
+  sample metadata, artifact manifests, read-only historical-result analysis,
+  and explicit overwrite refusal for normalized data, indexes, and results.
+- Verified the cached 73,772-email Enron corpus/index, a real BGE/FAISS index
+  smoke, and real hybrid retrieval. Historical `latency_clean` was analyzed
+  read-only; it was not replaced.
+- Pinned the verified Windows/Python 3.12 baseline dependency set, including
+  the Torch 2.10.0/Torchvision 0.25.0 compatibility pairing.
+- Canonical real generation remains blocked because `qwen2.5:7b-instruct` is
+  absent and the available `llama3.1:latest` lacks sufficient host RAM. No
+  silent model substitution or baseline metric change was made.
+
 ## 2026-08-24 — Phase 19 Next.js frontend
 
 - Completed Phase 19 verification after a clean Windows npm installation:

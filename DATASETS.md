@@ -10,6 +10,17 @@
   or `path`) and content field (`content`, `text`, or `email`).
 - Existing baseline format: email text with a source path and mailbox owner,
   normalized by `enron_rag/data_loader.py`.
+- The preserved baseline cache contains 73,772 documents in each split, with
+  333,473 train, 105,515 dev, and 89,316 test QA pairs. The baseline FAISS and
+  BM25 indexes each cover 73,772 normalized emails; FAISS dimension is 768.
+- Baseline paths default to `enron_rag/data`, `enron_rag/index`, and
+  `enron_rag/results`, and may be redirected with `ENRON_BASELINE_DATA_DIR`,
+  `ENRON_BASELINE_INDEX_DIR`, and `ENRON_BASELINE_RESULTS_DIR`. They remain
+  independent from protected `data/enron` and HP-RAG storage.
+- A future normalization writes a split manifest with source, dataset version,
+  counts, and SHA-256 values. Existing historical cache files are preserved
+  without retroactive rewriting; use `verify_baseline.py` to validate their
+  document/QA/index relationships.
 - Domain representation: future adapters return `Document` objects with
   `dataset`, `document_id`, and `source_reference`; each chunk keeps dataset,
   document, and chunk identity.

@@ -26,6 +26,13 @@
 - The frontend remains a presentation layer: deployments must compose it with
   a real protected backend, external login provider, and separately authorized
   audit-access adapter. Missing adapters fail closed.
+- Phase 20's canonical Enron baseline generator is `qwen2.5:7b-instruct`,
+  which is not installed on the Windows host. The explicitly labeled available
+  `llama3.1:latest` smoke also could not run: Ollama reported 896.3 MiB
+  available memory for a model requiring 4.8 GiB. No alternate-model baseline
+  result was recorded. The live Hugging Face source-loader check remained
+  pending beyond its bounded window; cached normalized artifacts and indexes
+  were verified instead.
 - The verified frontend install reports three high-severity npm audit advisories
   in the pinned dependency graph. They require a separately reviewed dependency
   upgrade and were not changed as part of this Phase 19 verification remediation.

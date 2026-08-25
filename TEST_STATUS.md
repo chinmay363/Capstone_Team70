@@ -1,13 +1,13 @@
 # Test Status
 
-Last local run: 2026-08-24
+Last local run: 2026-08-25
 
 ```powershell
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows backend result: **117 passed, 8 skipped**.
+Windows backend result: **124 passed, 8 skipped**.
 
 - Phase 19 backend API contract tests cover the backend-only query handoff,
   missing-bearer rejection, backend admin denial despite a frontend route, and
@@ -16,6 +16,17 @@ Windows backend result: **117 passed, 8 skipped**.
   `npm run typecheck`, `npm run lint`, and `npm run build`: **passed**. The
   project has no separately configured frontend test runner; backend API
   authorization/minimization coverage remains in `tests/test_frontend_api.py`.
+- Phase 20 baseline-focused coverage: **7 passed**. It covers deterministic
+  Enron schema normalization, index metadata/manifest construction,
+  independent retrieval/answer/latency metrics, historical-result read-only
+  analysis, overwrite refusal, plaintext generator prompt construction, and
+  the absence of HP-RAG imports in baseline modules.
+- `python enron_rag/verify_baseline.py` verified cached Enron artifacts:
+  73,772 documents/indexed vectors, 105,515 dev QA pairs, 89,316 test QA
+  pairs, and 333,473 train QA pairs. A real BGE two-document FAISS build and
+  real hybrid retrieval smoke passed. Canonical Ollama generation is blocked:
+  `qwen2.5:7b-instruct` is absent; `llama3.1:latest` reported insufficient
+  host RAM (896.3 MiB available; 4.8 GiB required). No result was written.
 
 - Unit/component coverage: domain/configuration, IAM, PIP/PDP/PEP, KMA,
   classification, dataset adaptation, ingestion, encrypted storage, OpenDP,

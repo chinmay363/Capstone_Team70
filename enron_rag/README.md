@@ -1,70 +1,65 @@
 # EnronQA Baseline RAG
 
-A functional baseline RAG built specifically so each privacy layer (ABE,
-DP, HE, local-LLM sanitization, cryptographic unlearning) can be added
-without rewriting the pipeline, and so you always have a benchmark to
-compare each layer against.
+A standalone, plaintext EnronQA RAG used as the non-private experimental
+control for HP-RAG. It has its own local corpus, FAISS/BM25 retrieval, Ollama
+generation, and evaluation harness; it does not import or invoke HP-RAG IAM,
+ABE/KMA, differential privacy, HE/CKKS, PPRG, encrypted storage, or deletion
+services.
 
 ## Setup
 
 ```bash
-pip install -r requirements.txt
-ollama pull llama3.1
-ollama serve   # if not already running
+python -m pip install -r requirements.txt
+# The canonical baseline generator is qwen2.5:7b-instruct.
+# Confirm it is available before running generation; do not silently substitute a model.
+ollama list
 ```
 
 ## Run order
 
 ```bash
-# 1. Download + normalize EnronQA (prints schema first -- verify config.FIELD_MAP)
-python data_loader.py
+# 0. Validate the preserved normalized corpus and retrieval artifacts without
+# downloading, generating, or changing historical results.
+python verify_baseline.py
 
-# 2. Build the embedding index over all documents (train split)
+# 1. Download + normalize EnronQA into a new ENRON_BASELINE_DATA_DIR, or use
+# --overwrite only after preserving existing artifacts.
+python data_loader.py --splits train dev test
+
+# 2. Build the embedding index in a new ENRON_BASELINE_INDEX_DIR, or use
+# --overwrite only after preserving existing artifacts.
 python embed_index.py
+python bm25_index.py
+python dedup.py
 
 # 3. Sanity check a single query end-to-end
 python rag_pipeline.py
 
 # 4. Run the benchmark harness on a sample of the dev set
-python evaluate.py --split dev --n 100 --run_name baseline
+python evaluate.py --split dev --n 100 --seed 42 --run_name baseline_YYYYMMDD
 
-# 5. (later) after implementing a privacy layer, rerun with a new tag:
-python evaluate.py --split dev --n 100 --run_name abe_only --mode single_user
+# 5. Validate a historical result without modifying it.
+python analyze_results.py --results results/latency_clean.json
 
-# 6. Compare any set of runs side by side
-python compare_runs.py baseline abe_only
+# 6. Compare baseline result files side by side.
+python compare_runs.py baseline_s7 latency_clean
 ```
 
-## Where each future layer plugs in
+## Baseline boundary
 
-All four hooks live in `privacy_hooks.py` as an abstract `PrivacyLayer`
-class. Today, `NoOpPrivacyLayer` makes every hook a pass-through -- that IS
-the baseline. To add a real layer:
-
-```python
-# privacy_hooks.py
-class ABEPrivacyLayer(PrivacyLayer):
-    def filter_access(self, candidates, user_id):
-        # real CP-ABE policy check goes here
-        ...
-    def is_deleted(self, doc_id):
-        return doc_id in self.revoked_keys
-    def sanitize_output(self, answer, context_docs):
-        return answer  # DP output layer goes here later
-```
-
-```python
-# rag_pipeline.py or a new run script
-from privacy_hooks import ABEPrivacyLayer
-pipeline = RAGPipeline(privacy_layer=ABEPrivacyLayer(...))
-```
-
-Nothing in `retriever.py`, `generator.py`, or `evaluate.py` needs to change.
+`NoOpPrivacyLayer` is retained only as a local pass-through compatibility
+seam. The baseline must remain non-private: do not implement or select an
+HP-RAG privacy/security layer in this directory. Protected comparisons are
+performed by the separate `hp_rag/` runtime and must use independently named
+experiments.
 
 ## Metrics tracked from day one
 
-- **accuracy** — LLM-as-judge match rate against gold answers (paper's method)
+- **answer_threshold_accuracy / answer_token_f1 / answer_exact_match** —
+  deterministic answer-quality measures against EnronQA gold answers.
 - **retrieval_recall_at_k** — was the gold email actually retrieved?
+- **retrieval_precision_at_k / retrieval_mrr / retrieval_ndcg_at_k** —
+  additional single-gold-document ranking measures.
 - **avg_cross_user_leakage_per_query** — retrieved docs NOT owned by the
   asking user. This is 0 by construction in `single_user` mode today, but
   it's the metric that will actually validate your ABE layer once access
@@ -72,6 +67,10 @@ Nothing in `retriever.py`, `generator.py`, or `evaluate.py` needs to change.
 - **latency_mean_s / latency_p95_s / queries_over_budget** — measured
   against your stated 5-second requirement, so HE's overhead is visible
   immediately when you add it.
+- **latency_retrieval_mean_s / latency_generation_mean_s / process_cpu_time**
+  — independently reported stage/resource measures. Faithfulness and full
+  process memory are explicitly `NOT_APPLICABLE` until the dataset provides
+  grounding annotations and a portable sampler is configured.
 
 ## Confirmed dataset schema (differs from the paper's prose)
 
