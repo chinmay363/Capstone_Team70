@@ -4,6 +4,60 @@ Phase 21 has real bounded protected ablation measurements. They are local
 integration measurements, not a replacement for the preserved historical
 baseline or a full-corpus result.
 
+## Phase 22 performance and scalability — 2026-08-25
+
+Phase 22 adds a separate append-only performance runner,
+`hp_rag.experiments.performance`. It reuses the real Phase 21 workload
+adapter, records mean/median/P95/min/max only for actually observed component
+timings, fingerprints provider/workload/runtime configuration, and rejects a
+normal runtime carrying `HP_RAG_PERFORMANCE_EXPERIMENT`. It is not a protected
+runtime mode and cannot disable any security or privacy layer.
+
+The historical baseline was imported read-only from `latency_clean` (`n=100`,
+SHA-256 `308be5bc41b847384e0bf938143a4f698a9f1978a3808b40337ab08da9697456`).
+Its actual mean/median/P95 seconds were retrieval 0.621851/0.557600/1.163400,
+generation 1.870495/1.757700/2.661500, and end-to-end
+2.492346/2.348450/3.668700 (0.401228 queries/s). It was not rerun, altered,
+or treated as sample-matched to the protected study.
+
+Real Windows measurements used Python 3.12.1 on Windows 11, four logical
+CPUs, local Docker MinIO, WSL OpenABE, Windows Ollama `llama3.2:1b`, OpenDP,
+and TenSEAL. The seeded EnronQA development workload uses the first 160 words
+of each opaque-source document, one 256-word chunk/document, and `top_k=2`.
+
+| Condition | n | End-to-end mean / median / P95 | Throughput | Storage / FAISS index |
+|---|---:|---:|---:|---:|
+| ABE+DP+CKKS | 2 | 1.278459 / 1.278459 / 1.396863 s | 0.782192 q/s | 12,265 B / 16,429 B |
+| ABE+DP+CKKS | 3 | 1.464410 / 1.270435 / 1.938057 s | 0.682869 q/s | 18,636 B / 24,621 B |
+| Full HP-RAG | 2 | 35.770551 / 35.770551 / 40.838099 s | 0.027956 q/s | 12,265 B / 16,429 B |
+| Full HP-RAG | 3 | 35.250778 / 36.143577 / 37.089599 s | 0.028368 q/s | 18,636 B / 24,621 B |
+
+The ABE+DP+CKKS component means at n=2/n=3 were encryption+MinIO
+0.960616/1.478810 s per chunk, batch embedding 15.365838/26.366480 s, DP
+0.141919/0.150665 s per chunk, CKKS refinement 0.146031/0.145374 s per
+query, and FAISS retrieval 0.147492/0.146534 s per query. Full HP-RAG n=2/n=3
+recorded protected retrieval 0.159089/0.109135 s, authorization/context
+reconstruction 3.477882/4.255669 s, Ollama generation+re-authorization path
+30.461976/29.650872 s, and PPRG/output privacy 0.005668/0.002992 s per
+query. Encrypted-object/source-byte overhead was 6.644095x at n=2 and
+6.525210x at n=3. Full-path generation dominates this local host; no
+statistical-significance claim is made from these small samples.
+
+The n=4 ABE+DP+CKKS attempt reached the real Ollama embedding provider's
+30-second request timeout (`ExternalServiceError` at `embedding_generation`),
+so n=4 and larger protected batches were not fabricated or extrapolated. The
+result directory retains a content-free failure artifact. Each successful run
+removed its objects/KMA material; a Phase 22 namespace correction was verified
+by an empty `phase22/` MinIO prefix and removal of the dedicated WSL authority
+root after execution.
+
+```powershell
+# Credentials are supplied from local secret configuration, never committed.
+python -m hp_rag.experiments.performance --variant baseline --output-dir var/experiments/phase22/results
+python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/n3 --output-dir var/experiments/phase22/results
+python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/full-n3 --output-dir var/experiments/phase22/results
+```
+
 ## Phase 21 ablation framework — 2026-08-25
 
 Phase 21 defines immutable conditions rather than editing runtime code between

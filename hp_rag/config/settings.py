@@ -120,6 +120,10 @@ class Settings:
         cls, environment: Mapping[str, str] | None = None, repository_root: Path | None = None
     ) -> "Settings":
         source = os.environ if environment is None else environment
+        if source.get("HP_RAG_PERFORMANCE_EXPERIMENT"):
+            raise ConfigurationError(
+                "HP_RAG_PERFORMANCE_EXPERIMENT is experiment-only and cannot configure a normal runtime."
+            )
         root = repository_root or Path(__file__).resolve().parents[2]
         try:
             port = int(source.get("HP_RAG_APPLICATION_PORT", "8000"))

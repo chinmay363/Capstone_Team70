@@ -53,6 +53,12 @@ condition invokes the normal IAM/PEP/context/generation/PPRG path. It cannot
 be selected by application configuration and persists only aggregate and
 numeric non-content evidence.
 
+Phase 22 wraps that adapter in an append-only measurement layer. The wrapper
+does not supply security settings or implement cryptographic operations: it
+observes real provider calls and records numeric stage summaries only. Its
+storage prefix is explicit (`phase22`), while normal Settings rejects the
+experiment marker before any application composition occurs.
+
 ## Continual learning and version replacement
 
 `runtime.continual_learning.ingest(request_id, document, requested_by,

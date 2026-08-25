@@ -6,9 +6,9 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 
 ## Current state
 
-Phases 0–20 are implemented. Phase 21 provides an immutable ablation catalog,
-experiment isolation controls, and a bounded read-only baseline condition;
-intermediate and full protected corpus ablations remain explicitly unexecuted.
+Phases 0–22 are implemented. Phase 21 provides real bounded protected
+ablations, and Phase 22 provides append-only real-provider performance and
+scalability measurements while preserving the canonical baseline unchanged.
 The canonical baseline real-generation condition remains subject to the
 documented local Ollama capacity blocker.
 The protected path includes versioned continual

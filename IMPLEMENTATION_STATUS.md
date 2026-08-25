@@ -1,9 +1,9 @@
 # Implementation Status
 
-Current Phase: 21 — Ablation studies
-Current Status: Phases 7–21 are complete. Phase 21 has real bounded Enron measurements for all four protected conditions and preserves the historical baseline unchanged.
+Current Phase: 22 — Performance and scalability evaluation
+Current Status: Phases 7–22 are complete. Phase 22 has real bounded baseline and protected scaling measurements with append-only artifacts and explicit provider limits.
 Last Updated: 2026-08-25
-Next Task: Do not begin Phase 22 without explicit authorization.
+Next Task: Stop after Phase 22; do not begin a new implementation phase without explicit authorization.
 
 ## Remediation state
 
@@ -310,10 +310,33 @@ real-provider Enron execution for every protected condition are verified.
   retrieval/context/generation/PPRG composition. It did not expose a CKKS
   stage timer, so that metric is `NOT_MEASURED`, never reported as zero.
 
+### Phase 22 — Performance and scalability evaluation
+
+Status: IMPLEMENTED — the performance runner reuses real protected providers
+and records fingerprinted, append-only numeric observations without changing
+baseline behavior or protected runtime defaults.
+
+- `hp_rag.experiments.performance` records mean, median, P95, minimum, and
+  maximum timing summaries; numeric storage/index/throughput quantities; and
+  only measured retrieval/answer metrics. A repository refuses overwrite.
+- Baseline `latency_clean` was imported read-only (`n=100`). Real protected
+  scaling completed for ABE+DP+CKKS and full HP-RAG at `n=2` and `n=3` using
+  OpenABE, MinIO, Ollama, OpenDP, and TenSEAL. Component and end-to-end values
+  are retained in `EXPERIMENTS.md` and ignored local experiment artifacts.
+- At `n=4`, the local Ollama embedding provider exceeded its existing
+  30-second request timeout. The content-free failure artifact records the
+  provider error class and stage; no value was extrapolated. Full n=4 was not
+  attempted after that bounded provider limit.
+- The performance runner passes an explicit `phase22` storage prefix to the
+  shared workload. The corrected prefix was live-verified empty after cleanup;
+  temporary WSL OpenABE authority material was removed.
+- `HP_RAG_PERFORMANCE_EXPERIMENT` is rejected during normal Settings loading,
+  so a benchmark marker cannot configure or downgrade a normal runtime.
+
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **129 passed, 8 skipped**.
+  **133 passed, 8 skipped**.
 - Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:
@@ -361,4 +384,5 @@ real-provider Enron execution for every protected condition are verified.
   eliminate every semantic inference or model-hallucination risk.
 - The local KMA root-key provider remains a development-only provider.
 
-Phases 19–21 are complete and verified. Phase 22 has not started.
+Phases 19–22 are complete and verified. Stop after Phase 22; no subsequent
+implementation phase has started.

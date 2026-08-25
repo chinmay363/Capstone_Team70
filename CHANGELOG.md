@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-08-25 — Phase 22 performance and scalability evaluation
+
+- Added an append-only Phase 22 performance runner with configuration/runtime
+  fingerprints, numerical mean/median/P95 component summaries, storage/index
+  quantities, and explicit unavailable/failure evidence.
+- Instrumented the shared real workload for ingestion, CP-ABE/MinIO,
+  embeddings, OpenDP, FAISS, TenSEAL, authorization/context, Ollama/PPRG, and
+  end-to-end timing without persisting protected payloads.
+- Imported the canonical baseline latency artifact read-only and executed real
+  protected scaling at `n=2` and `n=3`; recorded the n=4 Ollama embedding
+  timeout rather than extrapolating results. Corrected the Phase 22 MinIO
+  object namespace and live-verified cleanup.
+
 ## 2026-08-25 — Phase 21 real protected ablation verification
 
 - Added a seeded, bounded Enron workload adapter that invokes the existing

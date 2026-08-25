@@ -165,6 +165,31 @@ available for a disabled layer. `var/experiments/` is generated research
 evidence and is deliberately not committed; retain it under the project's
 controlled experiment storage.
 
+## Phase 22 performance/scalability experiments
+
+Phase 22 is an experiment-only observer over the Phase 21 real-provider
+workload. It does not enable a lower-security runtime. Do not set
+`HP_RAG_PERFORMANCE_EXPERIMENT` for a normal application: configuration fails
+closed. Supply existing MinIO credentials through the local secret setup, then
+run a unique append-only measurement:
+
+```powershell
+$env:HP_RAG_OLLAMA_BASE_URL='http://127.0.0.1:11434'
+$env:HP_RAG_EMBEDDING_MODEL='llama3.2:1b'
+$env:HP_RAG_OLLAMA_MODEL='llama3.2:1b' # full_hp_rag only
+$env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
+$env:HP_RAG_MINIO_BUCKET='hp-rag-phase22'
+$env:HP_RAG_MINIO_SECURE='false'
+$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
+python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/n3 --output-dir var/experiments/phase22/results
+```
+
+Use `--variant baseline` to import the canonical historical baseline read-only.
+The runner uses `phase22/` objects under the dedicated bucket and deletes
+successful-run temporary encrypted records/KMA material; remove the dedicated
+WSL authority directory after a batch. Preserve failure artifacts: they
+contain only error class and stage.
+
 ## Phase 19 frontend and API
 
 The light-only Next.js frontend is in `frontend/`:

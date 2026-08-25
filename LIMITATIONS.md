@@ -47,3 +47,13 @@
   `NOT_MEASURED` for that condition. Answer relevance/faithfulness and output
   privacy leakage require a separately governed human or adversarial protocol
   and are not inferred from this two-query run.
+- Phase 22 confirms only bounded local scaling: protected `n=2` and `n=3`
+  workloads and a read-only historical baseline `n=100`. The local Ollama
+  embedding provider times out at `n=4` under its existing 30-second provider
+  timeout, so no full-corpus, concurrent-client, or n=4+ protected throughput
+  claim is made. The baseline and protected samples/models are not matched,
+  so their latency values are descriptive, not a causal overhead estimate.
+- Process RSS, network bandwidth, disk I/O, and internal full-path CKKS timing
+  are not instrumented by the current providers. The runner reports serialized
+  FAISS index bytes and encrypted object bytes where measurable, and marks
+  unavailable values rather than substituting zeros.

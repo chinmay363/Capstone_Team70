@@ -7,7 +7,14 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows backend result: **129 passed, 8 skipped**.
+Windows backend result: **133 passed, 8 skipped**.
+
+- Phase 22 focused performance/integrity tests plus Phase 21 and composition
+  coverage: **14 passed**. They cover descriptive mean/median/P95 summaries,
+  append-only artifact refusal, content-minimized result persistence,
+  read-only historical-baseline import, and normal-runtime rejection of a
+  performance experiment marker. Real provider scaling artifacts are separate
+  from the ordinary suite and documented in `EXPERIMENTS.md`.
 
 - Phase 21 focused ablation tests: **5 passed**. They
   cover the required five fingerprinted variants/layer chain, append-only

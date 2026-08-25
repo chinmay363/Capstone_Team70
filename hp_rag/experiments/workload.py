@@ -47,6 +47,46 @@ class WorkloadItem:
     answer: str
 
 
+@dataclass(slots=True)
+class WorkloadTelemetry:
+    """Numeric timing/size observations for an experiment-only runner.
+
+    The object never receives source text, embeddings, prompts, answers,
+    credentials, or keys.  Phase 22 turns these observations into a separate
+    append-only performance artifact; Phase 21 results remain unchanged.
+    """
+
+    timings: dict[str, list[float]]
+    quantities: dict[str, float]
+    current_stage: str
+
+    def __init__(self) -> None:
+        self.timings = {}
+        self.quantities = {}
+        self.current_stage = "initialization"
+
+    def record_timing(self, stage: str, seconds: float) -> None:
+        self.timings.setdefault(stage, []).append(float(seconds))
+
+    def record_quantity(self, name: str, value: float) -> None:
+        self.quantities[name] = float(value)
+
+
+class _TimedResponsePrivacy:
+    """Experiment-only delegate that times the existing PPRG implementation."""
+
+    def __init__(self, delegate: ResponsePrivacyService, telemetry: WorkloadTelemetry) -> None:
+        self._delegate = delegate
+        self._telemetry = telemetry
+
+    def protect(self, result, authorized_context, dataset):
+        started = time.perf_counter()
+        try:
+            return self._delegate.protect(result, authorized_context, dataset)
+        finally:
+            self._telemetry.record_timing("pprg_output_privacy", time.perf_counter() - started)
+
+
 def load_enron_workload(data_dir: Path, sample_size: int, seed: int, max_words: int = 160) -> tuple[WorkloadItem, ...]:
     """Select one QA per source email reproducibly; no source content is written."""
     if sample_size < 1 or max_words < 1:
@@ -101,14 +141,16 @@ def _ranking(gold: str, candidates: Sequence[str], top_k: int) -> tuple[float, f
     return 1.0, 1.0 / top_k, 1.0 / rank, 1.0 / np.log2(rank + 1)
 
 
-def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_root: str, authority_directory: str, distribution: str = "Ubuntu", top_k: int = 2) -> AblationResult:
+def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_root: str, authority_directory: str, distribution: str = "Ubuntu", top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21") -> AblationResult:
     """Execute one real-provider condition on a bounded in-memory Enron slice."""
     if variant_id not in {"baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"}:
         raise ConfigurationError("The real workload supports protected Phase 21 variants only.")
     if variant_id == "full_hp_rag" and not generation_model:
         raise ConfigurationError("full_hp_rag requires an explicitly configured Ollama generation model.")
     from minio import Minio
-    prefix = f"phase21/{variant_id}/{uuid4().hex}"
+    if not storage_prefix or "/" in storage_prefix.strip("/"):
+        raise ConfigurationError("Experiment storage prefix must be one non-empty path segment.")
+    prefix = f"{storage_prefix.strip('/')}/{variant_id}/{uuid4().hex}"
     client = Minio(minio_endpoint, access_key=minio_access_key, secret_key=minio_secret_key, secure=minio_secure)
     if not client.bucket_exists(minio_bucket):
         client.make_bucket(minio_bucket)
@@ -116,8 +158,16 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     grants = AuthorizationGrantIssuer(secrets.token_bytes(32))
     pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants)
     policies = InMemoryPolicyRepository()
+    if telemetry is not None:
+        telemetry.current_stage = "ingestion_chunk_processing"
+    ingestion_started = time.perf_counter()
     prepared = [item for source in workload for item in (_ingestion().prepare_document(source.document),)]
+    if telemetry is not None:
+        telemetry.record_timing("ingestion_chunk_processing", time.perf_counter() - ingestion_started)
     chunks = tuple(chunk for item in prepared for chunk in item.chunks)
+    if telemetry is not None:
+        telemetry.record_quantity("source_chunk_bytes", sum(len(chunk.content.encode("utf-8")) for chunk in chunks))
+        telemetry.record_quantity("chunk_count", len(chunks))
     for item in prepared:
         for policy in item.policies:
             policies.create(policy)
@@ -131,11 +181,22 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         for chunk in chunks:
             policy = policies.get(chunk.access_policy_id or "")
             grant = pep.authorize(user, chunk, {"dataset": "enron", "purpose": "research"}, policy)
+            if telemetry is not None:
+                telemetry.current_stage = "encryption_and_minio_store"
+            encryption_started = time.perf_counter()
             record = storage.encrypt_and_store(chunk, grant)
+            if telemetry is not None:
+                telemetry.record_timing("encryption_and_minio_store", time.perf_counter() - encryption_started)
             records.append(record)
             encrypted_bytes += int(client.stat_object(minio_bucket, repository._object_name(chunk.chunk_id)).size)
+        if telemetry is not None:
+            telemetry.record_quantity("encrypted_storage_bytes", encrypted_bytes)
+        if telemetry is not None:
+            telemetry.current_stage = "embedding_generation"
         embedding_service = EmbeddingService(OllamaEmbeddingProvider(ollama_base_url, embedding_model))
         started_embedding = time.perf_counter(); embedded = embedding_service.embed_chunks(chunks); embedding_s = time.perf_counter() - started_embedding
+        if telemetry is not None:
+            telemetry.record_timing("embedding_generation", embedding_s)
         use_dp = variant_id in {"baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"}
         use_he = variant_id in {"baseline_abe_dp_he", "full_hp_rag"}
         privacy_budget = None
@@ -148,44 +209,100 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(embedded.embeddings[0].metadata.dimension, privacy._attestor)  # trusted attestor belongs to the same privacy boundary
             for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
-                protected_index.insert(chunk, privacy.protect(embedding, chunk.classification.privacy_level))
+                if telemetry is not None:
+                    telemetry.current_stage = "dp_processing"
+                dp_started = time.perf_counter()
+                protected_embedding = privacy.protect(embedding, chunk.classification.privacy_level)
+                if telemetry is not None:
+                    telemetry.record_timing("dp_processing", time.perf_counter() - dp_started)
+                if telemetry is not None:
+                    telemetry.current_stage = "faiss_index_insert"
+                index_started = time.perf_counter()
+                protected_index.insert(chunk, protected_embedding)
+                if telemetry is not None:
+                    telemetry.record_timing("faiss_index_insert", time.perf_counter() - index_started)
+            if telemetry is not None:
+                telemetry.record_quantity("faiss_index_bytes", len(faiss.serialize_index(protected_index._index)))
         else:
+            if telemetry is not None:
+                telemetry.current_stage = "faiss_index_build"
+            index_started = time.perf_counter()
             values = np.asarray([embedding.values for embedding in embedded.embeddings], dtype="float32")
             faiss.normalize_L2(values); raw_index = faiss.IndexFlatIP(values.shape[1]); raw_index.add(values); raw_ids = [chunk.chunk_id for chunk in embedded.chunks]
+            if telemetry is not None:
+                telemetry.record_timing("faiss_index_build", time.perf_counter() - index_started)
+                telemetry.record_quantity("faiss_index_bytes", len(faiss.serialize_index(raw_index)))
+        if telemetry is not None:
+            telemetry.current_stage = "ckks_context_setup"
+        he_started = time.perf_counter()
         he = TenSEALCKKSProvider(embedded.embeddings[0].metadata.dimension) if use_he else None
+        if telemetry is not None and he is not None:
+            telemetry.record_timing("ckks_context_setup", time.perf_counter() - he_started)
         iam = IAMService(InMemoryUserRepository((user,)), HMACTokenCodec(secrets.token_bytes(32), "phase21", timedelta(minutes=5)))
         credential = iam.issue_token(user.user_id).access_token
         secure_retrieval = SecureRetrievalService(QueryProtectionService(secrets.token_bytes(32)), protected_index, he) if use_he and protected_index and he else None
         context = ContextReconstructionService(iam, secure_retrieval, pep, storage, policies) if secure_retrieval else None
         output_budget = PrivacyBudgetManager((PrivacyBudget("output:enron", "output", 10.0, delta_limit=0.0),))
-        generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model or ""), ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, OutputPrivacyConfiguration(1.0, 3, 4000))) if context and generation_model else None
+        response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, OutputPrivacyConfiguration(1.0, 3, 4000))
+        timed_response_privacy = _TimedResponsePrivacy(response_privacy, telemetry) if telemetry is not None else response_privacy
+        generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model or ""), timed_response_privacy) if context and generation_model else None
         for position, item in enumerate(workload):
-            query_started = time.perf_counter(); vector = embedding_service.embed_query("enron", f"phase21-{position}", item.question)
+            if telemetry is not None:
+                telemetry.current_stage = "query_embedding"
+            query_started = time.perf_counter(); query_embedding_started = time.perf_counter(); vector = embedding_service.embed_query("enron", f"phase21-{position}", item.question)
+            if telemetry is not None:
+                telemetry.record_timing("query_embedding", time.perf_counter() - query_embedding_started)
             retrieval_started = time.perf_counter(); he_s: float | None = 0.0
             if variant_id == "full_hp_rag":
+                if telemetry is not None:
+                    telemetry.current_stage = "protected_faiss_retrieval"
                 request = RetrievalRequest(f"phase21-{position}", user, item.question, "enron", "research", top_k)
                 protected = secure_retrieval.retrieve(request, vector)
                 retrieval_s = time.perf_counter() - retrieval_started
+                if telemetry is not None:
+                    telemetry.record_timing("protected_faiss_retrieval", retrieval_s)
                 candidate_ids = [candidate.chunk_id for candidate in protected.refined_candidates]
+                if telemetry is not None:
+                    telemetry.current_stage = "authorization_context_reconstruction"
                 reconstruction_started = time.perf_counter(); reconstructed = context.reconstruct(request, credential, protected); reconstruction_s = time.perf_counter() - reconstruction_started
+                if telemetry is not None:
+                    telemetry.record_timing("authorization_context_reconstruction", reconstruction_s)
+                if telemetry is not None:
+                    telemetry.current_stage = "ollama_generation_pprg_path"
                 generation_started = time.perf_counter(); generated = generation.generate(request, credential, vector); generation_s = time.perf_counter() - generation_started
+                if telemetry is not None:
+                    telemetry.record_timing("ollama_generation_pprg_path", generation_s)
                 answer_f1 = _f1(generated.response, item.answer); exact = float(generated.response.strip().lower() == item.answer.strip().lower())
                 # SecureRetrievalService intentionally does not expose its internal
                 # CKKS timing.  Do not turn that absence into a misleading zero.
                 he_s = None
             elif use_dp:
+                if telemetry is not None:
+                    telemetry.current_stage = "faiss_retrieval"
                 candidates = protected_index.search(vector, top_k)
                 if he:
+                    if telemetry is not None:
+                        telemetry.current_stage = "ckks_refinement"
                     he_started = time.perf_counter(); candidates = he.refine_candidates(vector, protected_index.candidate_vectors(candidates), top_k); he_s = time.perf_counter() - he_started
+                    if telemetry is not None:
+                        telemetry.record_timing("ckks_refinement", he_s)
                 candidate_ids = [candidate.chunk_id for candidate in candidates]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = 0.0
             else:
+                if telemetry is not None:
+                    telemetry.current_stage = "faiss_retrieval"
                 query = np.asarray([vector], dtype="float32"); faiss.normalize_L2(query); _, rows = raw_index.search(query, top_k)
                 candidate_ids = [raw_ids[row] for row in rows[0] if row >= 0]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = 0.0
             if variant_id != "full_hp_rag":
                 retrieval_s = time.perf_counter() - retrieval_started
+                if telemetry is not None:
+                    telemetry.record_timing("faiss_retrieval", retrieval_s)
             gold = next(chunk.chunk_id for chunk in chunks if chunk.document_id == item.document.document_id)
             recall, precision, mrr, ndcg = _ranking(gold, candidate_ids, top_k)
             records.append({"retrieval_recall_at_k": recall, "retrieval_precision_at_k": precision, "retrieval_mrr": mrr, "retrieval_ndcg_at_k": ndcg, "answer_exact_match": exact, "answer_token_f1": answer_f1, "latency_retrieval_s": retrieval_s, "latency_generation_s": generation_s, "latency_end_to_end_s": time.perf_counter() - query_started, "latency_he_s": he_s, "latency_reconstruction_s": reconstruction_s})
+            if telemetry is not None:
+                telemetry.record_timing("end_to_end_query", records[-1]["latency_end_to_end_s"])
+        if telemetry is not None:
+            telemetry.current_stage = "cleanup"
         for record in records[:len(chunks)]:
             repository.delete(record.metadata.chunk_id); kma.revoke_key(record.metadata.encryption_key_id, "phase21_cleanup"); kma.destroy_key(record.metadata.encryption_key_id, "phase21_cleanup")
     measured = records[len(chunks):]
