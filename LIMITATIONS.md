@@ -23,13 +23,21 @@
   destroys their per-chunk key material, but cannot claim source-dataset
   deletion, immutable audit storage, or model-weight/mathematical unlearning.
   PPRG detects structured PII/secrets and extraction patterns but
-  cannot guarantee recognition of every sensitive disclosure. The injected
-  in-memory policy
-  repository is suitable only for tests/local demonstrations; a production
-  deployment needs durable policy persistence and service identity.
-- The frontend remains a presentation layer: deployments must compose it with
-  a real protected backend, external login provider, and separately authorized
-  audit-access adapter. Missing adapters fail closed.
+  cannot guarantee recognition of every sensitive disclosure. The local-demo
+  launcher now supplies a durable file-backed prototype policy repository and
+  a PBKDF2-HMAC local credential verifier, but production still requires a
+  transactional policy store, external identity provider, service identity,
+  and secret provider.
+- The frontend remains a presentation layer. The explicit loopback local-demo
+  backend now composes a real protected runtime, login adapter, and authorized
+  audit reader, but it does not provide production TLS, CORS policy review,
+  external IAM, HSM/KMS, multi-process provider isolation, or immutable audit
+  retention. Missing provider/secret/policy configuration still fails closed.
+- In the current Codex desktop sandbox, Next.js production build workers are
+  denied by Windows with `spawn EPERM`. The unchanged frontend typecheck and
+  lint pass, and the audited normal-Windows production build passed; this
+  environment-specific worker restriction must be rechecked from a normal
+  Windows terminal before a release build is relied on.
 - Phase 20's canonical Enron baseline generator is `qwen2.5:7b-instruct`,
   which is not installed on the Windows host. The explicitly labeled available
   `llama3.1:latest` smoke also could not run: Ollama reported 896.3 MiB

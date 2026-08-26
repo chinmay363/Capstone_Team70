@@ -68,6 +68,7 @@ class ProtectedRuntimeFactory:
         minio_client: object | None = None,
         policies: PolicyRepository | None = None,
         ingestion: DocumentIngestionService | None = None,
+        vector_index: FaissProtectedVectorIndex | None = None,
     ) -> ProtectedRuntime:
         if settings.ablation_variant:
             raise ConfigurationError(
@@ -150,7 +151,7 @@ class ProtectedRuntimeFactory:
         dimension = settings.embedding_dimension
         if dimension is None:
             raise ConfigurationError("Protected runtime requires HP_RAG_EMBEDDING_DIMENSION for FAISS and CKKS.")
-        index = FaissProtectedVectorIndex(dimension, attestor)
+        index = vector_index or FaissProtectedVectorIndex(dimension, attestor)
         retrieval = SecureRetrievalService(
             QueryProtectionService(secrets.query_reference_key),
             index,

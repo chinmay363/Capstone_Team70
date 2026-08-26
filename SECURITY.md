@@ -60,6 +60,15 @@ unencrypted local storage.
   credential; it invokes an injected external verifier and then IAM token
   issuance. All other allow-listed routes require IAM authentication, and
   administrative operations also require PEP authorization.
+- The explicit local-demo launcher is limited to loopback development use and
+  requires `HP_RAG_LOCAL_DEMO=true`. Its local credential verifier uses random
+  salt plus PBKDF2-HMAC and never stores or logs plaintext passwords. Its
+  generated runtime-secret file is ignored, uses cryptographically secure
+  random material, persists across restarts until an explicit reset, and is
+  separate from MinIO credentials. Local login still only proves identity;
+  every query, ingestion, lifecycle, and audit operation traverses IAM and
+  the existing PEP/KMA boundaries. It is not a production identity, KMS,
+  service-identity, TLS, or secret-provider implementation.
 - Phase 21 intermediate ABE/DP/HE configurations are experiment-adapter-only
   and never production runtime selections. Both `HP_RAGApplication` and
   `ProtectedRuntimeFactory` reject `HP_RAG_ABLATION_VARIANT`; the only full

@@ -1,10 +1,35 @@
 # Implementation Status
 
-Current Phase: Final master-spec compliance audit (post-Phase 22)
-Current Status: Phases 0–22 are IMPLEMENTED and VERIFIED. The final audit remediated one API routing defect and removed stale baseline privacy scaffolding without changing baseline retrieval or generation behavior.
+Current Phase: Final audit remediation — explicit local protected demo bootstrap
+Current Status: Phases 0–22 remain IMPLEMENTED and VERIFIED. The audited protected runtime is now reachable through an explicit development-only local composition without changing research results or production defaults.
 Last Updated: 2026-08-26
 Last Verified: 2026-08-26 final audit
-Next Task: No implementation phase is authorized.
+Next Task: No new research/algorithmic phase is authorized.
+
+## Local protected demo bootstrap — 2026-08-26
+
+Status: IMPLEMENTED and locally integration-tested.
+
+- Added `python -m hp_rag.api bootstrap`, `bootstrap-users`, and `serve`.
+  The launcher requires `HP_RAG_LOCAL_DEMO=true` and development/local-demo
+  environment, binds only to loopback, loads/generates ignored local secrets,
+  composes the existing real-provider `ProtectedRuntimeFactory`, and starts
+  `FrontendHttpApplication` with graceful Ctrl+C shutdown.
+- Added atomic local prototype persistence for non-password IAM attributes and
+  assigned policies, existing lifecycle journals, and an optional snapshot of
+  only DP-protected FAISS vectors plus non-content vector metadata. Passwords are supplied interactively and stored only as
+  PBKDF2-HMAC verifiers with random salts; runtime keys are cryptographically
+  random ignored files and are never printed. MinIO credentials remain injected
+  through process environment, not these files.
+- The local demo uses the existing IAM bearer codec, PIP/PDP/PEP capability
+  path, KMA, CP-ABE/AES-GCM MinIO storage, OpenDP, FAISS, TenSEAL, context
+  reconstruction, generation/PPRG, deletion, continual-learning, and audit
+  abstractions. No local login success conveys content authorization.
+- New HTTP integration coverage exercises bootstrap, login/token issuance,
+  admin ingest, authorized query/citation, PEP-backed restricted-user denial,
+  admin deletion, post-delete safe response, and authorized minimized audit
+  access. External cryptographic/provider boundaries retain their existing
+  separate real-provider tests.
 
 ## Final compliance audit — 2026-08-26
 

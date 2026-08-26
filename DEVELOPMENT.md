@@ -10,6 +10,40 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
+## Explicit local protected demo
+
+The safe `python -m hp_rag` command remains a non-protected configuration
+check. For a loopback-only development/demo server, explicitly set
+`HP_RAG_LOCAL_DEMO=true`, `HP_RAG_ENVIRONMENT=development`,
+`HP_RAG_PROTECTED_MODE=true`, `HP_RAG_STORAGE_PROVIDER=minio`, and
+`HP_RAG_HE_PROVIDER=tenseal`, together with the real OpenABE, MinIO, and
+Ollama variables in `RUN_PROJECT.md`. MinIO credentials are process-only
+inputs: `HP_RAG_MINIO_ACCESS_KEY` and `HP_RAG_MINIO_SECRET_KEY`.
+
+On first use, run:
+
+```powershell
+python -m hp_rag.api bootstrap
+python -m hp_rag.api bootstrap-users
+python -m hp_rag.api serve
+```
+
+`bootstrap` creates random local `RuntimeSecrets` under ignored
+`<HP_RAG_STORAGE_ROOT>/local_demo/`; it does not print them. `bootstrap-users`
+interactively creates PBKDF2-HMAC password verifiers for `demo-admin`,
+`demo-researcher`, and `demo-restricted`; plaintext passwords are neither
+stored nor logged. The local launcher uses `FileUserRepository`,
+`FilePolicyRepository`, existing lifecycle repositories, and the existing
+real `ProtectedRuntimeFactory` providers. It binds only to `127.0.0.1` and
+must not be used as a production identity, secret-management, TLS, or service
+deployment substitute. Use `--reset-secrets` or `bootstrap-users --reset`
+only as deliberate local reset operations.
+
+The launcher also persists its already-DP-protected FAISS values and
+non-content vector metadata under the same ignored local-demo root so a clean
+restart can serve prior local-demo records. It never snapshots plaintext
+chunks, raw embedding responses, DEKs, ABE material, or master keys.
+
 Protected mode requires `HP_RAG_PROTECTED_MODE=true`, `HP_RAG_STORAGE_PROVIDER=minio`,
 `HP_RAG_HE_PROVIDER=tenseal`, Ollama embedding and generation models/dimension,
 output-DP epsilon/budget and PPRG limits, OpenABE WSL paths, MinIO endpoint/

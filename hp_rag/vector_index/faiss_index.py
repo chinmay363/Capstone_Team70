@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import math
+import json
+import os
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Sequence
 
 import faiss
@@ -36,14 +39,18 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
     ABE material, and plaintext chunk content are outside this boundary.
     """
 
-    def __init__(self, dimension: int, attestor: ProtectedEmbeddingAttestor) -> None:
+    def __init__(self, dimension: int, attestor: ProtectedEmbeddingAttestor, persistence_path: Path | None = None) -> None:
         if dimension <= 0:
             raise ConfigurationError("FAISS index dimension must be positive.")
         self._dimension = dimension
         self._attestor = attestor
+        self._persistence_path = persistence_path
         self._records: dict[str, tuple[IndexedVectorMetadata, tuple[float, ...]]] = {}
         self._index = faiss.IndexFlatIP(dimension)
         self._row_chunk_ids: list[str] = []
+        if persistence_path is not None:
+            self._records = self._load()
+            self._rebuild()
 
     def insert(self, chunk: DocumentChunk, embedding: ProtectedEmbedding) -> IndexedVectorMetadata:
         if chunk.lifecycle_status is not LifecycleStatus.ACTIVE:
@@ -61,6 +68,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         )
         self._records[chunk.chunk_id] = (metadata, embedding.values)
         self._rebuild()
+        self._persist()
         return metadata
 
     def delete(self, chunk_id: str) -> bool:
@@ -68,6 +76,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
             return False
         del self._records[chunk_id]
         self._rebuild()
+        self._persist()
         return True
 
     def synchronize_lifecycle(self, chunk: DocumentChunk) -> bool:
@@ -112,3 +121,44 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         if self._row_chunk_ids:
             vectors = np.asarray([self._records[item][1] for item in self._row_chunk_ids], dtype="float32")
             self._index.add(vectors)
+
+    def _load(self) -> dict[str, tuple[IndexedVectorMetadata, tuple[float, ...]]]:
+        if self._persistence_path is None or not self._persistence_path.exists():
+            return {}
+        try:
+            payload = json.loads(self._persistence_path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("index snapshot must be an object")
+            records = {}
+            for chunk_id, item in payload.items():
+                if not isinstance(chunk_id, str) or not isinstance(item, dict):
+                    raise ValueError("index snapshot entry is malformed")
+                metadata = IndexedVectorMetadata(
+                    str(item["vector_id"]), str(item["dataset"]), str(item["document_id"]), chunk_id,
+                    int(item["version"]), str(item["embedding_model"]), int(item["dimension"]), str(item["privacy_operation_id"]),
+                )
+                values = tuple(float(value) for value in item["values"])
+                if metadata.dimension != self._dimension:
+                    raise ValueError("index snapshot dimension does not match configuration")
+                self._validate_vector(values)
+                records[chunk_id] = (metadata, values)
+            return records
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ConfigurationError("Local protected FAISS snapshot could not be read safely.") from exc
+
+    def _persist(self) -> None:
+        if self._persistence_path is None:
+            return
+        self._persistence_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            chunk_id: {
+                "vector_id": metadata.vector_id, "dataset": metadata.dataset, "document_id": metadata.document_id,
+                "version": metadata.version, "embedding_model": metadata.embedding_model,
+                "dimension": metadata.dimension, "privacy_operation_id": metadata.privacy_operation_id,
+                "values": list(values),
+            }
+            for chunk_id, (metadata, values) in self._records.items()
+        }
+        temporary = self._persistence_path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
+        os.replace(temporary, self._persistence_path)

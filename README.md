@@ -25,6 +25,27 @@ A normal
 `python -m hp_rag` call is only a non-protected
 configuration check and rejects `HP_RAG_PROTECTED_MODE=true`.
 
+## Local protected demo
+
+An explicit loopback-only local demo launcher now composes the real protected
+runtime, local password-hash verifier, durable prototype user/policy records,
+and authorized audit reader. It is separate from the safe startup command and
+requires `HP_RAG_LOCAL_DEMO=true` plus all real OpenABE, MinIO, Ollama,
+OpenDP, TenSEAL, and FAISS configuration. After setting the documented local
+environment, run:
+
+```powershell
+python -m hp_rag.api bootstrap
+python -m hp_rag.api bootstrap-users
+python -m hp_rag.api serve
+```
+
+Then, in `frontend/`, set `HP_RAG_BACKEND_URL=http://127.0.0.1:8000` and run
+`npm run dev`. The complete copy-paste setup, demo users, provider startup,
+workflow, reset, shutdown, and troubleshooting instructions are in
+[RUN_PROJECT.md](RUN_PROJECT.md). This launcher is a development prototype,
+not production IAM, TLS, KMS, or service-deployment infrastructure.
+
 The existing `enron_rag` implementation remains the non-private comparison
 baseline. Its retrieval and generation behavior is not part of the HP-RAG
 privacy path.

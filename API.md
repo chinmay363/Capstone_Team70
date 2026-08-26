@@ -6,6 +6,13 @@ the Phase 19 Next.js client. It is constructed from an injected
 the authoritative user repository, an external login verifier, and an
 `AuditAccessService`-backed audit reader where audit views are enabled.
 
+For an explicitly enabled **local development demo** only, `python -m
+hp_rag.api serve` performs that composition with real protected providers,
+ignored local runtime secrets, a PBKDF2-HMAC local credential verifier, durable
+local user/policy records, and an IAM/PEP-protected audit reader. It requires
+`HP_RAG_LOCAL_DEMO=true` and `HP_RAG_ENVIRONMENT=development` (or
+`local-demo`); it is not a production identity or secret-management service.
+
 The routes are `/auth/login`, `/auth/me`, `/query`, `/admin/documents`,
 `/admin/deletions/{request_id}`, `/admin/monitoring`, `/admin/audit`,
 `/admin/users`, `/admin/policies`, and `/admin/key-lifecycle`. Every route
@@ -23,8 +30,8 @@ The protected Python retrieval handoff is
 `runtime.context_reconstruction.retrieve_and_reconstruct(request, credential,
 query_vector)`. It authenticates the credential, runs protected retrieval, and
 returns only chunks that independently pass PIP/PDP/PEP and KMA-backed
-decryption. A future HTTP route must call this boundary rather than decrypting
-retrieval candidates directly.
+decryption. The live `/api/query` route reaches the generation handoff below;
+it never decrypts retrieval candidates directly.
 
 The protected generation handoff is
 `runtime.generation.generate(request, credential, query_vector)`. It always
@@ -44,8 +51,9 @@ The protected continual-learning handoff is
 credential)` with `retry(...)` using the same request ID. It evolves corpus and
 index representations only after the existing protected ingestion stages
 complete; it is not an LLM fine-tuning endpoint. While a document version is
-pending, retrieval/context reconstruction denies it. A future route must not
-write encrypted records, policies, or FAISS entries directly.
+pending, retrieval/context reconstruction denies it. The administrative
+document route invokes this boundary and never writes encrypted records,
+policies, or FAISS entries directly.
 
 The protected deletion handoff is
 `runtime.deletion.delete(deletion_request, credential)`, with idempotent

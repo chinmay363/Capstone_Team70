@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-08-26 — Local protected-demo deployment/bootstrap integration
+
+- Added the explicit `python -m hp_rag.api` local-development launcher with
+  `bootstrap`, `bootstrap-users`, and loopback-only `serve` commands. It
+  reuses the real protected factory and existing API services; safe
+  `python -m hp_rag` startup and protected/experiment fail-closed boundaries
+  remain unchanged.
+- Added ignored, cryptographically random local `RuntimeSecrets`, durable
+  prototype user/policy records, and PBKDF2-HMAC local password verifiers.
+  Plaintext passwords, MinIO credentials, root keys, ABE authority material,
+  and generated secrets are neither committed nor logged.
+- Added local HTTP integration coverage for bootstrap/login, PEP-backed
+  restricted-user denial, admin lifecycle handoffs, post-deletion safety, and
+  authorized privacy-minimized audit evidence. Baseline and Phase 20–22
+  research artifacts were not modified.
+
 ## 2026-08-26 — Final master-spec compliance audit
 
 - Audited the complete Phase 0–22 implementation against the authoritative

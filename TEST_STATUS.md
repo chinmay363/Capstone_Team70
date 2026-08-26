@@ -7,7 +7,27 @@ $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows backend result: **134 passed, 8 skipped**.
+Windows backend result after local-demo integration: **137 passed, 8 skipped**.
+
+- Local protected-demo bootstrap/HTTP integration: **2 passed**. It verifies
+  random ignored runtime-secret creation, PBKDF2-HMAC verifier persistence
+  without plaintext passwords, IAM bearer login, PEP-backed restricted-user
+  denial, admin ingest/delete handoffs, safe post-delete response, and
+  IAM/PEP-authorized privacy-minimized audit reads through the actual stdlib
+  HTTP adapter. External provider doubles are used only in this fast adapter
+  test; existing OpenABE/MinIO/Ollama/OpenDP/TenSEAL/FAISS coverage remains
+  separately real or provider-focused as documented below.
+- Current local-demo provider smoke rerun: real Windows-host Python → WSL
+  OpenABE **5 passed**; real Windows Ollama embedding plus generation/PPRG
+  **2 passed**; and a fresh-credential temporary Docker MinIO container
+  encrypted-record test **1 passed** (container removed after verification).
+- Frontend `npm run typecheck` and `npm run lint` passed. The unchanged
+  production build compiles source and then is blocked in this Codex desktop
+  environment by Windows `spawn EPERM` when Next creates build workers. A
+  worker-thread compatibility attempt instead exposed Next `DataCloneError`,
+  so it was reverted; the audited normal-Windows build remains passing
+  evidence. This is an execution-sandbox limitation, not a source/type/lint
+  failure.
 
 - Final master-spec audit remediation: backend API/baseline-focused coverage
   passed **12 tests**, including the login route without a bearer credential

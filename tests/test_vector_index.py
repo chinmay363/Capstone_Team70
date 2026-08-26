@@ -49,3 +49,16 @@ def test_delete_lifecycle_empty_and_invalid_vectors_fail_safely() -> None:
 def test_index_metadata_has_no_content_or_key_material_fields() -> None:
     names = {field.name for field in fields(IndexedVectorMetadata)}
     assert not {"content", "dek", "master_key", "abe_secret"}.intersection(names)
+
+
+def test_optional_local_snapshot_restores_only_dp_vectors_and_metadata(tmp_path) -> None:
+    path = tmp_path / "faiss" / "protected_dp_vectors.json"
+    index = FaissProtectedVectorIndex(2, ATTESTOR, path)
+    index.insert(chunk(), embedding())
+    stored = path.read_text(encoding="utf-8")
+    assert "not retained" not in stored
+    assert "master_key" not in stored and "abe_secret" not in stored
+    reopened = FaissProtectedVectorIndex(2, ATTESTOR, path)
+    assert reopened.search((1.0, 0.0), 1)[0].chunk_id == "chunk:1"
+    assert reopened.delete("chunk:1")
+    assert FaissProtectedVectorIndex(2, ATTESTOR, path).search((1.0, 0.0), 1) == ()
