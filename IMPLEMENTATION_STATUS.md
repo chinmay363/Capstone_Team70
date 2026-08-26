@@ -1,9 +1,30 @@
 # Implementation Status
 
-Current Phase: 22 — Performance and scalability evaluation
-Current Status: Phases 7–22 are complete. Phase 22 has real bounded baseline and protected scaling measurements with append-only artifacts and explicit provider limits.
-Last Updated: 2026-08-25
-Next Task: Stop after Phase 22; do not begin a new implementation phase without explicit authorization.
+Current Phase: Final master-spec compliance audit (post-Phase 22)
+Current Status: Phases 0–22 are IMPLEMENTED and VERIFIED. The final audit remediated one API routing defect and removed stale baseline privacy scaffolding without changing baseline retrieval or generation behavior.
+Last Updated: 2026-08-26
+Last Verified: 2026-08-26 final audit
+Next Task: No implementation phase is authorized.
+
+## Final compliance audit — 2026-08-26
+
+`COMPLIANCE_AUDIT.md` is the authoritative final requirement trace. It verifies
+the integrated protected path, all Phase 0–22 statuses, provider authenticity,
+experiment integrity, privacy/security claim boundaries, and repository hygiene.
+
+- The HTTP adapter now treats only `POST /auth/login` as unauthenticated;
+  every other allow-listed route still requires a bearer credential. A focused
+  test verifies that login can reach the injected verifier without creating an
+  unauthenticated protected route.
+- The preserved plaintext baseline no longer carries an unused no-op privacy
+  hook or claims that HP-RAG layers can be enabled within its retrieval path.
+  Its historical artifacts were not altered and its core retrieval/generation
+  behavior remains non-private.
+- Final ordinary Windows regression: **134 passed, 8 expected opt-in skips**.
+  Final live provider checks: MinIO **1 passed**, Ollama embedding/generation
+  **2 passed**, and Windows-host Python through WSL OpenABE **5 passed**.
+  Python compilation and normal startup passed; frontend typecheck, lint, and
+  production build passed.
 
 ## Remediation state
 
@@ -336,7 +357,7 @@ baseline behavior or protected runtime defaults.
 ## Verification
 
 - Windows regression: `PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 python -m pytest -q`:
-  **133 passed, 8 skipped**.
+  **134 passed, 8 skipped**.
 - Phase 18 focused and affected-path tests: **47 passed**.
 - Phase 17 deletion-focused and affected-path tests: **48 passed**.
 - Phase 17 live Windows MinIO encrypted-record enumeration/deletion check:

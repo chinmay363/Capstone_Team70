@@ -47,11 +47,10 @@ python compare_runs.py baseline_s7 latency_clean
 
 ## Baseline boundary
 
-`NoOpPrivacyLayer` is retained only as a local pass-through compatibility
-seam. The baseline must remain non-private: do not implement or select an
-HP-RAG privacy/security layer in this directory. Protected comparisons are
-performed by the separate `hp_rag/` runtime and must use independently named
-experiments.
+The baseline has no HP-RAG privacy or security hooks. It remains non-private;
+do not implement or select HP-RAG layers in this directory. Protected
+comparisons are performed by the separate `hp_rag/` runtime and must use
+independently named experiments.
 
 ## Metrics tracked from day one
 
@@ -61,9 +60,8 @@ experiments.
 - **retrieval_precision_at_k / retrieval_mrr / retrieval_ndcg_at_k** —
   additional single-gold-document ranking measures.
 - **avg_cross_user_leakage_per_query** — retrieved docs NOT owned by the
-  asking user. This is 0 by construction in `single_user` mode today, but
-  it's the metric that will actually validate your ABE layer once access
-  control is real (not just a mode flag).
+  asking user. This is a descriptive retrieval metric; `single_user` is a
+  baseline dataset filter, not authorization.
 - **latency_mean_s / latency_p95_s / queries_over_budget** — measured
   against your stated 5-second requirement, so HE's overhead is visible
   immediately when you add it.

@@ -21,9 +21,9 @@ plaintext chunk -> Ollama embedding -> OpenDP -> attested protected embedding
 `enron_rag/` is a separately executable, non-private Enron comparison system.
 It loads the Enron QA corpus, creates normalized BGE embeddings in a FAISS
 index (with optional BM25 hybrid retrieval), and sends retrieved email text to
-the configured Ollama generation model. Its compatibility privacy hook is a
-local no-op and it imports none of the protected runtime's IAM, PIP/PDP/PEP,
-KMA, encryption, ABE, DP, CKKS, PPRG, audit, or deletion services. Baseline
+the configured Ollama generation model. It imports none of the protected
+runtime's IAM, PIP/PDP/PEP, KMA, encryption, ABE, DP, CKKS, PPRG, audit, or
+deletion services. Baseline
 evaluation and result analysis are likewise standalone, with immutable result
 artifacts, a configuration/sample fingerprint, retrieval metrics, answer
 metrics, and latency metrics. This preserves its role as the non-private

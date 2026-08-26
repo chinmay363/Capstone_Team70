@@ -56,6 +56,10 @@ unencrypted local storage.
   authoritative for every user/admin route. API serializers omit plaintext,
   policy rules, key IDs/material, credentials, capabilities, embeddings,
   raw audit metadata, and provider/debug logs.
+- `POST /auth/login` is intentionally the sole API operation without a bearer
+  credential; it invokes an injected external verifier and then IAM token
+  issuance. All other allow-listed routes require IAM authentication, and
+  administrative operations also require PEP authorization.
 - Phase 21 intermediate ABE/DP/HE configurations are experiment-adapter-only
   and never production runtime selections. Both `HP_RAGApplication` and
   `ProtectedRuntimeFactory` reject `HP_RAG_ABLATION_VARIANT`; the only full

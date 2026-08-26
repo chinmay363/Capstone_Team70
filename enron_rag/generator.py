@@ -1,11 +1,9 @@
 """
 Thin wrapper around a local Ollama model for answer generation.
 
-Running via Ollama already means plaintext never leaves the machine for
-generation, which is most of Layer 4 ("local LLM inference") from your
-architecture slide. What's still missing for full Layer 4 is the
-output-level DP/sanitization step -- that's privacy_hooks.sanitize_output,
-called in rag_pipeline.py after this returns.
+This is the non-private Enron control: it sends its plaintext prompt to the
+locally configured Ollama service and returns that provider's response. HP-RAG
+output privacy is implemented only in the separate ``hp_rag`` runtime.
 
 Latency note: locked_final.json showed generation averaging 5.85s of a
 6.49s total (retrieval was ~0.6s) -- generation is the bottleneck, not

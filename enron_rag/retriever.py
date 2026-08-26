@@ -23,11 +23,10 @@ from sentence_transformers import SentenceTransformer
 import config
 import reranker
 from bm25_index import tokenize
-from privacy_hooks import NoOpPrivacyLayer
 
 
 class EnronRetriever:
-    def __init__(self, privacy_layer=None):
+    def __init__(self):
         self.index = faiss.read_index(config.FAISS_INDEX_PATH)
         with open(config.METADATA_PATH, "r", encoding="utf-8") as f:
             self.metadata = json.load(f)
@@ -40,7 +39,6 @@ class EnronRetriever:
             with open(config.BM25_INDEX_PATH, "rb") as f:
                 self.bm25 = pickle.load(f)
 
-        self.privacy_layer = privacy_layer or NoOpPrivacyLayer()
 
     def _embed_query(self, query: str) -> np.ndarray:
         prefixed = config.EMBED_QUERY_PREFIX + query
@@ -115,15 +113,10 @@ class EnronRetriever:
         candidates = []
         for idx in ranked_idxs:
             item = self.metadata[idx]
-            if self.privacy_layer.is_deleted(item["doc_id"]):
-                continue
             candidates.append(item)
 
         if mode == "single_user" and user_id is not None:
             candidates = [c for c in candidates if c["user_id"] == user_id]
-
-        # Hook point for Layer 1 (ABE access control). No-op today.
-        candidates = self.privacy_layer.filter_access(candidates, user_id)
 
         # Optional cross-encoder rerank -- narrows the (still wider-than-k)
         # candidate pool down to the final k using joint (query, doc)

@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-08-26 — Final master-spec compliance audit
+
+- Audited the complete Phase 0–22 implementation against the authoritative
+  architecture, runtime integration, provider authenticity, lifecycle,
+  privacy-claim, experiment-integrity, documentation, and hygiene criteria.
+- Corrected the frontend backend adapter so `POST /auth/login` reaches its
+  injected login verifier before bearer validation; all protected/user/admin
+  routes remain backend-authenticated and authorized.
+- Removed stale no-op privacy scaffolding from the standalone Enron baseline.
+  The baseline remains a plain non-private control and historical artifacts
+  were not changed. Future latency results need a new tag because removing a
+  pass-through call can affect micro-timing; the canonical rerun is blocked by
+  the documented unavailable model.
+- Added `COMPLIANCE_AUDIT.md`; final verification recorded 134 passed and 8
+  expected opt-in skips, with current real MinIO, Ollama, and OpenABE evidence.
+
 ## 2026-08-25 — Phase 22 performance and scalability evaluation
 
 - Added an append-only Phase 22 performance runner with configuration/runtime

@@ -71,3 +71,18 @@ OpenDP Boolean Randomized Response mechanism then privatizes the binary
 release/abstain decision under an output-only budget; it does not claim to make
 unbounded natural-language semantics differentially private. A DP abstention
 returns no citations.
+
+## AD-010 — Preserve a truly non-private baseline
+
+The final audit removed the unused baseline no-op privacy seam. The standalone
+`enron_rag` retrieval and generation path is plain BGE/FAISS/BM25/Ollama code
+with no HP-RAG privacy/security hook. This preserves its historical behavior
+and keeps protected components exclusively in `hp_rag`; result artifacts remain
+read-only.
+
+## AD-011 — Login is the sole unauthenticated API operation
+
+`FrontendHttpApplication` selects `POST /auth/login` before requiring a bearer
+credential so an injected external verifier can issue an IAM token. Every
+other allow-listed route authenticates through IAM and, where required, PEP.
+This corrects route ordering without adding a backend authorization bypass.

@@ -1,13 +1,24 @@
 # Test Status
 
-Last local run: 2026-08-25
+Last local run: 2026-08-26
 
 ```powershell
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows backend result: **133 passed, 8 skipped**.
+Windows backend result: **134 passed, 8 skipped**.
+
+- Final master-spec audit remediation: backend API/baseline-focused coverage
+  passed **12 tests**, including the login route without a bearer credential
+  and the independent baseline boundary. `python -m compileall -q hp_rag
+  enron_rag tests` and `python -m hp_rag` passed.
+- Final real-provider checks: live MinIO encrypted-record smoke **1 passed**;
+  live Windows Ollama embedding plus generation/PPRG smokes **2 passed**; and
+  the real Windows-host Python → WSL OpenABE envelope suite **5 passed**.
+  The WSL invocation must run outside the desktop filesystem sandbox because
+  that sandbox denies WSL service access; the provider itself passed when run
+  in the normal host environment.
 
 - Phase 22 focused performance/integrity tests plus Phase 21 and composition
   coverage: **14 passed**. They cover descriptive mean/median/P95 summaries,
@@ -28,7 +39,7 @@ Windows backend result: **133 passed, 8 skipped**.
 
 - Phase 19 backend API contract tests cover the backend-only query handoff,
   missing-bearer rejection, backend admin denial despite a frontend route, and
-  omission of policy/key metadata from document summaries: **4 passed**.
+  omission of policy/key metadata from document summaries: **5 passed**.
 - Phase 19 frontend verification after a clean Windows npm install:
   `npm run typecheck`, `npm run lint`, and `npm run build`: **passed**. The
   project has no separately configured frontend test runner; backend API

@@ -1,22 +1,14 @@
-"""
-The full request path: query -> retrieve -> generate -> sanitize -> answer.
-
-This is the ONE function that later needs to accept a real PrivacyLayer
-instead of NoOpPrivacyLayer. Everything else (retriever internals, generator
-internals) stays the same -- that's the point of the hook design.
-"""
+"""The standalone baseline request path: query -> retrieve -> generate -> answer."""
 
 import time
 
 from generator import Generator
-from privacy_hooks import NoOpPrivacyLayer
 from retriever import EnronRetriever
 
 
 class RAGPipeline:
-    def __init__(self, privacy_layer=None):
-        self.privacy_layer = privacy_layer or NoOpPrivacyLayer()
-        self.retriever = EnronRetriever(privacy_layer=self.privacy_layer)
+    def __init__(self):
+        self.retriever = EnronRetriever()
         self.generator = Generator()
 
     def run(self, question: str, user_id: str | None = None,
@@ -28,7 +20,7 @@ class RAGPipeline:
         raw_answer = self.generator.answer(question, docs)
         t2 = time.perf_counter()
 
-        answer = self.privacy_layer.sanitize_output(raw_answer, docs)
+        answer = raw_answer
         t3 = time.perf_counter()
 
         return {

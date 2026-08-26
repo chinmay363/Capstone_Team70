@@ -212,3 +212,22 @@ compose `FrontendHttpApplication` from real protected services, an external
 `LoginProvider`, and an `AuditAccessService` adapter before exposing it. Do not
 issue tokens from user IDs, expose the Python API without TLS/CORS review, or
 enable the audit view without its separate IAM/PEP authorization adapter.
+
+## Final audit verification
+
+The final master-spec audit ran the ordinary backend suite, focused API and
+baseline checks, compilation/startup, and provider smokes. Run ordinary checks
+without provider credentials first:
+
+```powershell
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
+python -m pytest -q
+python -m compileall -q hp_rag enron_rag tests
+python -m hp_rag
+```
+
+The real OpenABE suite needs the verified WSL root and must run in a host
+environment permitted to access WSL. MinIO and Ollama remain explicit opt-in
+smokes; use the existing setup sections and inject credentials only through
+the process environment. See `COMPLIANCE_AUDIT.md` and `TEST_STATUS.md` for
+the final evidence and the intentionally unverified production-TLS boundary.

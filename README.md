@@ -6,7 +6,7 @@ RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
 
 ## Current state
 
-Phases 0–22 are implemented. Phase 21 provides real bounded protected
+Phases 0–22 are implemented and final-audited. Phase 21 provides real bounded protected
 ablations, and Phase 22 provides append-only real-provider performance and
 scalability measurements while preserving the canonical baseline unchanged.
 The canonical baseline real-generation condition remains subject to the
@@ -47,4 +47,5 @@ python -m hp_rag
 ```
 
 See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for verification
-evidence and [DEVELOPMENT.md](DEVELOPMENT.md) for provider setup.
+evidence, [COMPLIANCE_AUDIT.md](COMPLIANCE_AUDIT.md) for the final requirement
+trace, and [DEVELOPMENT.md](DEVELOPMENT.md) for provider setup.

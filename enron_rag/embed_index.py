@@ -3,10 +3,10 @@ Builds ONE global FAISS index over all documents (all users' emails).
 
 Why one global index and not 150 per-user indexes: single-user retrieval is
 implemented as global-search + post-filter-by-user_id (see retriever.py).
-This is deliberate -- it's the same pattern your ABE access-control layer
-will later replace: "search broadly, then enforce who's allowed to see the
-result." Building that seam now means Layer 1 (ABE) plugs in without
-touching the retrieval code path.
+This is deliberate for the baseline experiment: a single index keeps the
+retrieval benchmark independent of the protected HP-RAG runtime. Any optional
+owner post-filter belongs only to baseline evaluation and is not access
+control.
 """
 
 import argparse

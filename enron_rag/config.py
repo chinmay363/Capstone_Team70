@@ -1,9 +1,9 @@
 """
 Central configuration for the EnronQA baseline RAG.
 
-Everything privacy-layer-related later (ABE, DP, HE, local-LLM sanitization,
-key-erasure unlearning) reads its knobs from here too, so this file becomes
-the single place you toggle "baseline" vs "HP-RAG" behaviour.
+This module configures only the standalone, non-private experimental control.
+HP-RAG provider, privacy, encryption, authorization, deletion, and lifecycle
+configuration lives in the separate ``hp_rag`` package.
 """
 
 import os
@@ -58,8 +58,7 @@ EMBED_NORMALIZE = True
 EMBED_QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
 
 # ==========================================================
-# Generation model (served locally via Ollama — already satisfies the
-# "local LLM inference" privacy requirement from Layer 4 of your design)
+# Generation model for the non-private baseline, served locally through Ollama.
 # ==========================================================
 LLM_MODEL = "qwen2.5:7b-instruct"  # beat llama3.1:8b on accuracy at similar
                                      # size; NOTE: still exceeds the 5s
@@ -208,9 +207,8 @@ SHORT_GOLD_RECALL_THRESHOLD = 0.9
 # Benchmark bookkeeping
 # ==========================================================
 # Every eval run is tagged with a run name and written to results/<run_name>.json.
-# Baseline run today -> "baseline". Once you add ABE, tag it "abe_only", then
-# "abe_dp", then "hp_rag_full", etc. This is what lets you produce the
-# before/after privacy-layer benchmark table for your report.
+# Baseline runs are always named independently from protected HP-RAG
+# experiments. Compare result artifacts; never enable HP-RAG layers here.
 DEFAULT_RUN_NAME = "baseline"
 LATENCY_BUDGET_SECONDS = 5.0  # the target you already stated in your slides
 BASELINE_MODE = "baseline_non_private"

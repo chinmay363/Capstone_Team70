@@ -1,8 +1,7 @@
-"""
-This is the script that produces your "before/after privacy layers" table.
+"""Compare independently produced baseline evaluation artifacts.
 
-Usage (once you have several results/*.json from evaluate.py):
-    python compare_runs.py baseline abe_only abe_dp hp_rag_full
+Protected HP-RAG experiments are recorded by the separate ``hp_rag``
+experiment harness and must not be enabled from this baseline script.
 """
 
 import argparse
@@ -38,6 +37,6 @@ def print_table(run_names: list[str]):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("run_names", nargs="+",
-                         help="e.g. baseline abe_only abe_dp hp_rag_full")
+                         help="e.g. baseline_20260825 baseline_rerank")
     args = parser.parse_args()
     print_table(args.run_names)

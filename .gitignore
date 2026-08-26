@@ -8,6 +8,12 @@ venv/
 .env
 .env.*
 !.env.example
+*.key
+*.pem
+*.der
+*.p12
+*.pfx
+*.jks
 
 # Generated data
 data/

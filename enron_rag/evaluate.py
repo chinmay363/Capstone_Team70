@@ -3,14 +3,13 @@ Runs the pipeline over a QA split and reports:
   - Retrieval Recall@k   (was the gold email among the retrieved docs?)
   - Answer Accuracy      (LLM-as-judge, matching the paper's methodology)
   - Latency stats        (mean / p95 total_s, vs your 5s budget)
-  - Cross-user leakage   (did retrieval return docs NOT owned by the asker?
-                          this number should be 0 for single_user mode even
-                          in the baseline, and becomes the headline metric
-                          once ABE is real -- track it from day one)
+  - Cross-user retrieval (did retrieval return docs NOT owned by the asker?
+                          this is a descriptive baseline metric, not an
+                          authorization or privacy control)
 
 Usage:
     python evaluate.py --split dev --n 200 --run_name baseline
-    python evaluate.py --split dev --n 200 --run_name abe_only --mode single_user
+    python evaluate.py --split dev --n 200 --run_name baseline_single_user --mode single_user
 """
 
 import argparse

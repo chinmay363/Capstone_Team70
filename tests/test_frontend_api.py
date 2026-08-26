@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from hp_rag.api import ApiRequest, FrontendApiService, FrontendHttpApplication
@@ -14,6 +15,8 @@ class FakeIAM:
     def authenticate(self, credential):
         if credential != "valid-token": raise AuthorizationDeniedError("invalid")
         return self.user
+    def issue_token(self, user_id):
+        return SimpleNamespace(access_token=f"issued:{user_id}", expires_at=datetime(2030, 1, 1, tzinfo=timezone.utc))
 
 
 class FakeEmbeddings:
@@ -41,6 +44,13 @@ class FakeUsers:
     def get(self, user_id): return self.users[user_id]
     def list(self): return tuple(self.users.values())
     def put(self, user): self.users[user.user_id] = user
+
+
+class FakeLoginProvider:
+    def authenticate_login(self, user_id, password):
+        if (user_id, password) != ("frontend-user", "correct-password"):
+            raise AuthorizationDeniedError("invalid credentials")
+        return user_id
 
 
 def user(role="researcher"):
@@ -74,6 +84,19 @@ def test_http_controller_rejects_missing_bearer_before_any_service_action() -> N
     assert response.status == 401
     assert "DO_NOT_LEAK" not in repr(response.body)
     assert not runtime.embeddings.calls
+
+
+def test_login_route_is_the_only_route_that_does_not_require_a_bearer_token() -> None:
+    value, _ = service()
+    value._login_provider = FakeLoginProvider()
+
+    response = FrontendHttpApplication(value).handle(ApiRequest(
+        "POST", "/auth/login", {}, {"user_id": "frontend-user", "password": "correct-password"},
+    ))
+
+    assert response.status == 200
+    assert response.body["user"]["user_id"] == "frontend-user"
+    assert isinstance(response.body["access_token"], str)
 
 
 def test_non_admin_document_list_is_denied_by_backend_not_frontend_role_hint() -> None:

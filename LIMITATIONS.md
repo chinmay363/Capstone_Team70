@@ -2,6 +2,10 @@
 
 - Ollama embeddings and generation, and MinIO are verified against the existing
   Windows-host services.
+- Those local smoke tests use configured HTTP loopback endpoints. TLS 1.2+,
+  certificate management, service identity, and secret injection remain
+  required deployment controls; the prototype does not claim them as locally
+  verified.
 - The WSL Python environment used for OpenABE verification does not currently
   have TenSEAL, OpenDP, or FAISS for a complete WSL regression run.
 - The local KMA root-key provider and in-process authorization capability are
@@ -33,6 +37,11 @@
   result was recorded. The live Hugging Face source-loader check remained
   pending beyond its bounded window; cached normalized artifacts and indexes
   were verified instead.
+- The final audit removed obsolete no-op privacy scaffolding from the baseline
+  path. Its retrieval and answer semantics and all historical artifacts remain
+  unchanged, but a future latency comparison must use a new result tag because
+  even a removed pass-through call can change a micro-timing measurement. A
+  canonical rerun remains blocked by the documented baseline model limitation.
 - The verified frontend install reports three high-severity npm audit advisories
   in the pinned dependency graph. They require a separately reviewed dependency
   upgrade and were not changed as part of this Phase 19 verification remediation.
