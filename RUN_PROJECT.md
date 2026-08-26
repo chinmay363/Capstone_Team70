@@ -492,8 +492,8 @@ Provider smoke tests prove selected tool/service reachability and invariants. Th
 | Symptom | Cause / safe action |
 | --- | --- |
 | `python -m hp_rag` reports `foundation_ready` but no port listens | Expected: it is a safe startup check, not an HTTP server. |
-| Frontend reports backend not configured | Set `HP_RAG_BACKEND_URL` only after a real backend composition is deployed. |
-| Login/query fails in the UI | Expected until external login/user bootstrap and backend composition are deployed. Do not use test fakes. |
+| Frontend reports backend not configured | In the frontend terminal, set `HP_RAG_BACKEND_URL='http://127.0.0.1:8000'`, then start the local protected backend with `python -m hp_rag.api serve`. |
+| Login/query fails in the UI | Confirm `HP_RAG_LOCAL_DEMO=true`, complete `python -m hp_rag.api bootstrap` and `python -m hp_rag.api bootstrap-users`, then check the backend terminal for a non-secret provider/configuration error. Do not use test fakes. |
 | `wsl.exe` is attempted by WSL Python | Native WSL must invoke bash, not `wsl.exe`; verify the installed provider code and OpenABE root. |
 | OpenABE cannot find `relic/relic.h` | RELIC did not build/install under `$HP_RAG_OPENABE_ROOT/deps/root`; repair that OpenABE build, then repeat section 6. |
 | OpenABE test is skipped | Set `HP_RAG_OPENABE_ROOT` and run the focused suite from Windows Python. |
