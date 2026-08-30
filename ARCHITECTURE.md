@@ -9,8 +9,11 @@ IAM -> PIP -> PDP -> PEP -> signed AuthorizationGrant -> KMA
     -> AES-GCM chunk encryption + OpenABE CP-ABE DEK envelope -> MinIO
 
 plaintext chunk -> Ollama embedding -> OpenDP -> attested protected embedding
-    -> FAISS candidate IDs -> TenSEAL CKKS refinement -> ranked candidate IDs
+    -> FAISS dense candidates + in-memory trusted-process BM25 candidates
+    -> reciprocal-rank fusion -> TenSEAL CKKS refinement of dense members
+    -> second reciprocal-rank fusion -> ranked candidate IDs
     -> per-chunk PIP/PDP/PEP -> KMA -> authorized minimal context
+    -> optional local cross-encoder reranking of authorized plaintext only
     -> local Ollama generation -> bounded PPRG checks/sanitization
     -> OpenDP release/abstain decision -> privacy-protected response/citations
     -> structured audit evidence + separate non-content operational aggregates
@@ -93,9 +96,12 @@ verified, resource-bound, policy-bound, and short-lived. KMA rejects raw
 not from decryption caller input.
 
 FAISS holds DP-protected values and non-content metadata only. It has no CKKS
-context. CKKS vectors and scores are created only for the current candidate set
-and are not persisted. Query text and its vector are transient in the trusted
-retrieval process; the HMAC query reference is correlation metadata only.
+context. The new BM25 branch holds tokenized source text only in the trusted
+process and has no persistence/restore API; controlled ingestion rebuilds it
+after a restart. CKKS vectors and scores are created only for the current
+candidate set and are not persisted. Query text and its vector are transient in
+the trusted retrieval process; the HMAC query reference is correlation metadata
+only.
 
 `ContextReconstructionService` authenticates the retrieval credential before
 using refined candidates. It reads only encrypted-record metadata for PEP
@@ -127,9 +133,9 @@ PIP/PDP/PEP before changing every discovered encrypted chunk for a document.
 It persists a `deleting` non-content operation before mutation; context
 reconstruction consults that state and rejects its candidates immediately. To fail closed on a
 partial failure, KMA revokes per-chunk keys first; the coordinator then removes
-FAISS DP embeddings (and therefore the only persistent HE candidate references),
-ciphertext records/metadata, and unreferenced policies before destroying wrapped
-DEK material. Any ciphertext left by an interrupted operation is inaccessible
+FAISS DP embeddings, in-memory BM25 entries, ciphertext records/metadata, and
+unreferenced policies before destroying wrapped DEK material. Any ciphertext
+left by an interrupted operation is inaccessible
 because its key was already revoked.
 
 Verification checks every target's storage and index absence, policy cleanup,

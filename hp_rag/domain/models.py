@@ -103,12 +103,15 @@ class Dataset:
 
 @dataclass(frozen=True, slots=True)
 class Document:
+    """Dataset content plus descriptive metadata, before security processing."""
+
     dataset: str
     document_id: str
     source_reference: str
     content: str
     metadata: Mapping[str, str] = field(default_factory=dict)
     version: int = 1
+    security_metadata: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.dataset or not self.document_id or not self.source_reference:
@@ -146,6 +149,8 @@ class DataClassificationResult:
 
 @dataclass(frozen=True, slots=True)
 class DocumentChunk:
+    """One protected-content unit with distinct descriptive and security metadata."""
+
     dataset: str
     document_id: str
     chunk_id: str
@@ -164,6 +169,8 @@ class DocumentChunk:
     embedding_id: str | None = None
     vector_id: str | None = None
     version: int = 1
+    descriptive_metadata: Mapping[str, str] = field(default_factory=dict)
+    source_security_metadata: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         if not self.dataset or not self.document_id or not self.chunk_id:
@@ -280,6 +287,64 @@ class Embedding:
 
 
 @dataclass(frozen=True, slots=True)
+class MetadataPredicate:
+    """One allow-listed descriptive-metadata condition for candidate retrieval."""
+
+    field: str
+    value: str | tuple[str, ...]
+    operator: str = "equals"
+
+    def __post_init__(self) -> None:
+        if not self.field.strip() or self.field.startswith("_"):
+            raise ValueError("Metadata predicate fields must be public non-empty names.")
+        if self.operator not in {"equals", "in", "contains"}:
+            raise ValueError("Metadata predicate operator is unsupported.")
+        values = (self.value,) if isinstance(self.value, str) else self.value
+        if not values or any(not isinstance(item, str) or not item.strip() for item in values):
+            raise ValueError("Metadata predicate values must be non-empty strings.")
+
+    def matches(self, actual: str | None) -> bool:
+        if actual is None:
+            return False
+        expected = (self.value,) if isinstance(self.value, str) else self.value
+        if self.operator == "equals":
+            return actual == expected[0]
+        if self.operator == "in":
+            return actual in expected
+        return any(item in actual for item in expected)
+
+
+@dataclass(frozen=True, slots=True)
+class RetrievalScope:
+    """Optional, non-authoritative scope used to improve retrieval precision."""
+
+    dataset: str | None = None
+    document_ids: frozenset[str] = field(default_factory=frozenset)
+    predicates: tuple[MetadataPredicate, ...] = ()
+
+    def __post_init__(self) -> None:
+        if self.dataset is not None and not self.dataset.strip():
+            raise ValueError("Retrieval scope dataset must not be blank.")
+        if any(not identifier.strip() for identifier in self.document_ids):
+            raise ValueError("Retrieval scope document IDs must be non-empty.")
+
+    def matches(self, dataset: str, document_id: str, metadata: Mapping[str, str]) -> bool:
+        if self.dataset is not None and dataset != self.dataset:
+            return False
+        if self.document_ids and document_id not in self.document_ids:
+            return False
+        return all(predicate.matches(metadata.get(predicate.field)) for predicate in self.predicates)
+
+    def fingerprint(self) -> str:
+        """Return a stable, non-content representation suitable for request binding."""
+        predicates = tuple(
+            (item.field, item.operator, (item.value,) if isinstance(item.value, str) else tuple(item.value))
+            for item in self.predicates
+        )
+        return repr((self.dataset, tuple(sorted(self.document_ids)), predicates))
+
+
+@dataclass(frozen=True, slots=True)
 class RetrievalRequest:
     request_id: str
     user: User
@@ -287,6 +352,7 @@ class RetrievalRequest:
     dataset: str
     purpose: str
     top_k: int
+    scope: RetrievalScope | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +360,9 @@ class CandidateChunk:
     chunk_id: str
     score: float
     vector_id: str
+    dense_rank: int | None = None
+    lexical_rank: int | None = None
+    fused_rank: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -320,6 +389,7 @@ class ContextCitation:
     chunk_id: str
     chunk_index: int
     version: int
+    metadata: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)

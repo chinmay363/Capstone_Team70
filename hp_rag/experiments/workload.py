@@ -141,7 +141,7 @@ def _ranking(gold: str, candidates: Sequence[str], top_k: int) -> tuple[float, f
     return 1.0, 1.0 / top_k, 1.0 / rank, 1.0 / np.log2(rank + 1)
 
 
-def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_root: str, authority_directory: str, distribution: str = "Ubuntu", top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21") -> AblationResult:
+def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_image: str, authority_directory: str, top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21") -> AblationResult:
     """Execute one real-provider condition on a bounded in-memory Enron slice."""
     if variant_id not in {"baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"}:
         raise ConfigurationError("The real workload supports protected Phase 21 variants only.")
@@ -171,7 +171,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     for item in prepared:
         for policy in item.policies:
             policies.create(policy)
-    provider = OpenABECommandProvider(openabe_root, authority_directory, distribution)
+    provider = OpenABECommandProvider(openabe_image, authority_directory)
     repository = MinioEncryptedChunkRepository(client, minio_bucket, prefix)
     encrypted_bytes = 0
     records = []
@@ -320,11 +320,11 @@ def main() -> int:
     parser.add_argument("--variant", required=True, choices=("baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"))
     parser.add_argument("--sample-size", type=int, default=2); parser.add_argument("--seed", type=int, default=21); parser.add_argument("--data-dir", type=Path, default=Path("enron_rag/data")); parser.add_argument("--output-dir", type=Path, default=Path("var/experiments/phase21/results")); parser.add_argument("--authority-directory", required=True)
     args = parser.parse_args()
-    required = ("HP_RAG_OLLAMA_BASE_URL", "HP_RAG_EMBEDDING_MODEL", "HP_RAG_MINIO_ENDPOINT", "HP_RAG_MINIO_BUCKET", "HP_RAG_MINIO_ACCESS_KEY", "HP_RAG_MINIO_SECRET_KEY", "HP_RAG_OPENABE_ROOT")
+    required = ("HP_RAG_OLLAMA_BASE_URL", "HP_RAG_EMBEDDING_MODEL", "HP_RAG_MINIO_ENDPOINT", "HP_RAG_MINIO_BUCKET", "HP_RAG_MINIO_ACCESS_KEY", "HP_RAG_MINIO_SECRET_KEY", "HP_RAG_OPENABE_IMAGE")
     missing = [name for name in required if not os.environ.get(name)]
     if missing: raise ConfigurationError("Missing experiment provider configuration: " + ", ".join(missing))
     try:
-        result = run_real_variant(args.variant, load_enron_workload(args.data_dir, args.sample_size, args.seed), ollama_base_url=os.environ["HP_RAG_OLLAMA_BASE_URL"], embedding_model=os.environ["HP_RAG_EMBEDDING_MODEL"], generation_model=os.environ.get("HP_RAG_OLLAMA_MODEL"), minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_root=os.environ["HP_RAG_OPENABE_ROOT"], authority_directory=args.authority_directory)
+        result = run_real_variant(args.variant, load_enron_workload(args.data_dir, args.sample_size, args.seed), ollama_base_url=os.environ["HP_RAG_OLLAMA_BASE_URL"], embedding_model=os.environ["HP_RAG_EMBEDDING_MODEL"], generation_model=os.environ.get("HP_RAG_OLLAMA_MODEL"), minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=args.authority_directory)
     except Exception as exc:
         # A failure artifact is intentionally limited to a class name.  This
         # makes a failed provider run auditable without turning a traceback,

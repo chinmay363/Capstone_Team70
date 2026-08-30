@@ -38,9 +38,11 @@ class DatasetAdapterRegistry:
 
 
 def default_dataset_registry() -> DatasetAdapterRegistry:
-    """Build the current registry. Future adapters register independently."""
+    """Build the current registry without core-pipeline dataset conditionals."""
     from hp_rag.datasets.enron import EnronAdapter
+    from hp_rag.datasets.financebench import FinanceBenchDatasetAdapter
 
     registry = DatasetAdapterRegistry()
     registry.register("enron", EnronAdapter)
+    registry.register("financebench", FinanceBenchDatasetAdapter)
     return registry

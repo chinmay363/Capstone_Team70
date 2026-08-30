@@ -6,11 +6,13 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import Sequence
 
-from hp_rag.domain.models import CandidateChunk, RetrievalRequest
+from hp_rag.domain.models import CandidateChunk, RetrievalRequest, RetrievalScope
 from hp_rag.audit import ObservabilityService
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.interfaces.providers import HomomorphicEncryptionProvider
 from hp_rag.query_protection.service import ProtectedQuery, QueryProtectionService
+from hp_rag.retrieval.fusion import HybridRetrievalConfig, ReciprocalRankFusion
+from hp_rag.retrieval.lexical import BM25LexicalIndex
 from hp_rag.vector_index.faiss_index import FaissProtectedVectorIndex
 
 
@@ -21,10 +23,12 @@ class ProtectedRetrieval:
     protected_query: ProtectedQuery
     ann_candidates: tuple[CandidateChunk, ...]
     refined_candidates: tuple[CandidateChunk, ...]
+    lexical_candidates: tuple[CandidateChunk, ...] = ()
+    fused_candidates: tuple[CandidateChunk, ...] = ()
 
 
 class SecureRetrievalService:
-    """Orchestrates transient query handling, ANN, and CKKS candidate refinement."""
+    """Orchestrates protected dense, lexical, fusion, and CKKS candidate stages."""
 
     def __init__(
         self,
@@ -32,23 +36,33 @@ class SecureRetrievalService:
         vector_index: FaissProtectedVectorIndex,
         he_provider: HomomorphicEncryptionProvider,
         observability: ObservabilityService | None = None,
+        lexical_index: BM25LexicalIndex | None = None,
+        configuration: HybridRetrievalConfig | None = None,
+        fusion: ReciprocalRankFusion | None = None,
     ) -> None:
         self._query_protection = query_protection
         self._vector_index = vector_index
         self._he_provider = he_provider
         self._observability = observability
+        self._lexical_index = lexical_index
+        self._configuration = configuration or HybridRetrievalConfig(
+            bm25_enabled=lexical_index is not None,
+        )
+        if self._configuration.bm25_enabled and lexical_index is None:
+            raise ConfigurationError("BM25 retrieval is enabled but no trusted lexical index is configured.")
+        self._fusion = fusion or ReciprocalRankFusion()
 
     def retrieve(self, request: RetrievalRequest, query_vector: Sequence[float]) -> ProtectedRetrieval:
         if not query_vector:
             raise ConfigurationError("A transient query embedding is required for protected retrieval.")
         started = perf_counter()
         try:
+            scope = self._effective_scope(request)
             protected_query = self._query_protection.protect(request)
-            ann_candidates = self._query_protection.candidates(
-                protected_query, tuple(query_vector), self._vector_index
-            )
-            candidate_vectors = self._vector_index.candidate_vectors(ann_candidates)
-            refined = self._he_provider.refine_candidates(query_vector, candidate_vectors, request.top_k)
+            ann_candidates = self._dense_candidates(protected_query, query_vector, scope)
+            lexical_candidates = self._lexical_candidates(request.query, scope)
+            fused = self._fusion.fuse(ann_candidates, lexical_candidates, self._configuration)
+            refined = self._refine_fused(query_vector, fused, lexical_candidates, request.top_k)
         except Exception as exc:
             self._record("HE_RETRIEVAL", "failure", request, error_type=type(exc).__name__, latency_ms=int((perf_counter() - started) * 1000))
             raise
@@ -58,9 +72,70 @@ class SecureRetrievalService:
             request,
             candidate_count=len(ann_candidates),
             refined_count=len(refined),
+            lexical_count=len(lexical_candidates),
+            fused_count=len(fused),
             latency_ms=int((perf_counter() - started) * 1000),
         )
-        return ProtectedRetrieval(protected_query, tuple(ann_candidates), tuple(refined))
+        return ProtectedRetrieval(
+            protected_query, tuple(ann_candidates), tuple(refined),
+            tuple(lexical_candidates), tuple(fused),
+        )
+
+    def _dense_candidates(
+        self,
+        protected_query: ProtectedQuery,
+        query_vector: Sequence[float],
+        scope: RetrievalScope | None,
+    ) -> tuple[CandidateChunk, ...]:
+        if not self._configuration.dense_enabled:
+            return ()
+        return self._query_protection.candidates(
+            protected_query, tuple(query_vector), self._vector_index,
+            top_k=self._configuration.dense_k, scope=scope,
+        )
+
+    def _lexical_candidates(self, query: str, scope: RetrievalScope | None) -> tuple[CandidateChunk, ...]:
+        if not self._configuration.bm25_enabled or self._lexical_index is None:
+            return ()
+        return tuple(self._lexical_index.search(query, self._configuration.lexical_k, scope))
+
+    def _refine_fused(
+        self,
+        query_vector: Sequence[float],
+        fused: tuple[CandidateChunk, ...],
+        lexical_candidates: tuple[CandidateChunk, ...],
+        top_k: int,
+    ) -> tuple[CandidateChunk, ...]:
+        if not fused:
+            return ()
+        candidate_vectors = self._vector_index.candidate_vectors(fused)
+        if not candidate_vectors:
+            return tuple(fused[:top_k])
+        refined = self._he_provider.refine_candidates(query_vector, candidate_vectors, len(candidate_vectors))
+        fused_by_id = {candidate.chunk_id: candidate for candidate in fused}
+        semantic_candidates = tuple(
+            CandidateChunk(
+                candidate.chunk_id,
+                candidate.score,
+                fused_by_id[candidate.chunk_id].vector_id,
+                dense_rank=rank,
+                lexical_rank=fused_by_id[candidate.chunk_id].lexical_rank,
+                fused_rank=fused_by_id[candidate.chunk_id].fused_rank,
+            )
+            for rank, candidate in enumerate(refined, start=1)
+            if candidate.chunk_id in fused_by_id
+        )
+        lexical_fused = tuple(
+            candidate for candidate in lexical_candidates if candidate.chunk_id in fused_by_id
+        )
+        return self._fusion.fuse(semantic_candidates, lexical_fused, self._configuration, limit=top_k)
+
+    def _effective_scope(self, request: RetrievalRequest) -> RetrievalScope:
+        scope = request.scope if self._configuration.metadata_filtering_enabled else None
+        scope = scope or RetrievalScope(dataset=request.dataset)
+        if scope.dataset is not None and scope.dataset != request.dataset:
+            raise ConfigurationError("Retrieval scope dataset must match the request dataset.")
+        return scope
 
     def _record(
         self,
@@ -70,6 +145,8 @@ class SecureRetrievalService:
         *,
         candidate_count: int | None = None,
         refined_count: int | None = None,
+        lexical_count: int | None = None,
+        fused_count: int | None = None,
         latency_ms: int | None = None,
         error_type: str | None = None,
     ) -> None:
@@ -79,6 +156,10 @@ class SecureRetrievalService:
                 metadata["candidate_count"] = candidate_count
             if refined_count is not None:
                 metadata["refined_count"] = refined_count
+            if lexical_count is not None:
+                metadata["lexical_count"] = lexical_count
+            if fused_count is not None:
+                metadata["fused_count"] = fused_count
             if latency_ms is not None:
                 metadata["latency_ms"] = latency_ms
             if error_type:

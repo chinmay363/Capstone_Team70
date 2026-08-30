@@ -62,7 +62,7 @@ operational system for deployments.
 Run real provider tests when available:
 
 ```powershell
-$env:HP_RAG_OPENABE_ROOT='/home/<user>/openabe'
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
 python -m pytest -q tests/test_openabe_envelope.py
 $env:HP_RAG_RUN_OLLAMA_INTEGRATION='1'
 $env:HP_RAG_EMBEDDING_MODEL='<local-model>'
@@ -188,8 +188,8 @@ $env:HP_RAG_OLLAMA_MODEL='llama3.2:1b' # full_hp_rag only
 $env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
 $env:HP_RAG_MINIO_BUCKET='hp-rag-phase21'
 $env:HP_RAG_MINIO_SECURE='false'
-$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
-python -m hp_rag.experiments.workload --variant full_hp_rag --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21/full_hp_rag --output-dir var/experiments/phase21/results
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
+python -m hp_rag.experiments.workload --variant full_hp_rag --sample-size 2 --seed 21 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase21\full_hp_rag') --output-dir var/experiments/phase21/results
 ```
 
 The sample is selected reproducibly from EnronQA development data by seed but
@@ -214,8 +214,8 @@ $env:HP_RAG_OLLAMA_MODEL='llama3.2:1b' # full_hp_rag only
 $env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
 $env:HP_RAG_MINIO_BUCKET='hp-rag-phase22'
 $env:HP_RAG_MINIO_SECURE='false'
-$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
-python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/n3 --output-dir var/experiments/phase22/results
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
+python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\n3') --output-dir var/experiments/phase22/results
 ```
 
 Use `--variant baseline` to import the canonical historical baseline read-only.

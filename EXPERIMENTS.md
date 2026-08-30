@@ -21,7 +21,7 @@ generation 1.870495/1.757700/2.661500, and end-to-end
 or treated as sample-matched to the protected study.
 
 Real Windows measurements used Python 3.12.1 on Windows 11, four logical
-CPUs, local Docker MinIO, WSL OpenABE, Windows Ollama `llama3.2:1b`, OpenDP,
+CPUs, local Docker MinIO, containerized OpenABE, Windows Ollama `llama3.2:1b`, OpenDP,
 and TenSEAL. The seeded EnronQA development workload uses the first 160 words
 of each opaque-source document, one 256-word chunk/document, and `top_k=2`.
 
@@ -54,8 +54,8 @@ root after execution.
 ```powershell
 # Credentials are supplied from local secret configuration, never committed.
 python -m hp_rag.experiments.performance --variant baseline --output-dir var/experiments/phase22/results
-python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/n3 --output-dir var/experiments/phase22/results
-python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/full-n3 --output-dir var/experiments/phase22/results
+python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\n3') --output-dir var/experiments/phase22/results
+python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 3 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\full-n3') --output-dir var/experiments/phase22/results
 ```
 
 ## Phase 21 ablation framework — 2026-08-25
@@ -146,8 +146,8 @@ $env:HP_RAG_OLLAMA_MODEL='llama3.2:1b' # required for full_hp_rag only
 $env:HP_RAG_MINIO_ENDPOINT='127.0.0.1:9000'
 $env:HP_RAG_MINIO_BUCKET='hp-rag-phase21'
 $env:HP_RAG_MINIO_SECURE='false'
-$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
-python -m hp_rag.experiments.workload --variant baseline_abe_dp_he --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21/baseline_abe_dp_he --output-dir var/experiments/phase21/results
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
+python -m hp_rag.experiments.workload --variant baseline_abe_dp_he --sample-size 2 --seed 21 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase21\baseline_abe_dp_he') --output-dir var/experiments/phase21/results
 ```
 
 Replace the variant and authority directory for each condition. The adapter

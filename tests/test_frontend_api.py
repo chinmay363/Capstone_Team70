@@ -72,7 +72,7 @@ def test_query_is_backend_driven_and_returns_only_authorized_response_and_citati
     result = value.query("valid-token", {"question": "private query", "dataset": "enron", "purpose": "research", "top_k": 3})
 
     assert result["response"] == "Authorized answer"
-    assert result["citations"] == [{"dataset": "enron", "document_id": "doc-1", "chunk_id": "doc-1:v1:chunk:0", "chunk_index": 0, "version": 1}]
+    assert result["citations"] == [{"dataset": "enron", "document_id": "doc-1", "chunk_id": "doc-1:v1:chunk:0", "chunk_index": 0, "version": 1, "metadata": {}}]
     assert runtime.embeddings.calls and runtime.embeddings.calls[0][2] == "private query"
     assert not hasattr(runtime.embeddings, "repository")
 

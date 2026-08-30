@@ -5,14 +5,14 @@ from __future__ import annotations
 import math
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Sequence
+from typing import Mapping, Sequence
 
 import faiss
 import numpy as np
 
-from hp_rag.domain.models import CandidateChunk, DocumentChunk, LifecycleStatus
+from hp_rag.domain.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.interfaces.providers import VectorIndexProvider
 from hp_rag.privacy.protected_embedding import ProtectedEmbedding, ProtectedEmbeddingAttestor
@@ -30,6 +30,7 @@ class IndexedVectorMetadata:
     embedding_model: str
     dimension: int
     privacy_operation_id: str
+    descriptive_metadata: Mapping[str, str] = field(default_factory=dict)
 
 
 class FaissProtectedVectorIndex(VectorIndexProvider):
@@ -64,7 +65,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         metadata = IndexedVectorMetadata(
             embedding.metadata.vector_id, chunk.dataset, chunk.document_id, chunk.chunk_id,
             chunk.version, embedding.metadata.embedding_model, self._dimension,
-            embedding.metadata.privacy_operation_id,
+            embedding.metadata.privacy_operation_id, dict(chunk.descriptive_metadata),
         )
         self._records[chunk.chunk_id] = (metadata, embedding.values)
         self._rebuild()
@@ -85,17 +86,30 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
             return False
         return self.delete(chunk.chunk_id)
 
-    def search(self, query_vector: Sequence[float], top_k: int) -> Sequence[CandidateChunk]:
+    def search(
+        self,
+        query_vector: Sequence[float],
+        top_k: int,
+        scope: RetrievalScope | None = None,
+    ) -> Sequence[CandidateChunk]:
         if top_k <= 0:
             raise ConfigurationError("FAISS top_k must be positive.")
         self._validate_vector(tuple(query_vector))
         if not self._row_chunk_ids:
             return ()
-        scores, rows = self._index.search(np.asarray([query_vector], dtype="float32"), min(top_k, len(self._row_chunk_ids)))
-        return tuple(
-            CandidateChunk(self._row_chunk_ids[row], float(score), self._records[self._row_chunk_ids[row]][0].vector_id)
-            for score, row in zip(scores[0], rows[0], strict=True) if row >= 0
-        )
+        scores, rows = self._index.search(np.asarray([query_vector], dtype="float32"), len(self._row_chunk_ids))
+        candidates: list[CandidateChunk] = []
+        for rank, (score, row) in enumerate(zip(scores[0], rows[0], strict=True), start=1):
+            if row < 0:
+                continue
+            chunk_id = self._row_chunk_ids[row]
+            metadata = self._records[chunk_id][0]
+            if scope is not None and not scope.matches(metadata.dataset, metadata.document_id, metadata.descriptive_metadata):
+                continue
+            candidates.append(CandidateChunk(chunk_id, float(score), metadata.vector_id, dense_rank=rank))
+            if len(candidates) == top_k:
+                break
+        return tuple(candidates)
 
     def metadata_for(self, chunk_id: str) -> IndexedVectorMetadata | None:
         record = self._records.get(chunk_id)
@@ -136,6 +150,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
                 metadata = IndexedVectorMetadata(
                     str(item["vector_id"]), str(item["dataset"]), str(item["document_id"]), chunk_id,
                     int(item["version"]), str(item["embedding_model"]), int(item["dimension"]), str(item["privacy_operation_id"]),
+                    self._string_mapping(item.get("descriptive_metadata", {})),
                 )
                 values = tuple(float(value) for value in item["values"])
                 if metadata.dimension != self._dimension:
@@ -155,6 +170,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
                 "vector_id": metadata.vector_id, "dataset": metadata.dataset, "document_id": metadata.document_id,
                 "version": metadata.version, "embedding_model": metadata.embedding_model,
                 "dimension": metadata.dimension, "privacy_operation_id": metadata.privacy_operation_id,
+                "descriptive_metadata": dict(metadata.descriptive_metadata),
                 "values": list(values),
             }
             for chunk_id, (metadata, values) in self._records.items()
@@ -162,3 +178,9 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         temporary = self._persistence_path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, sort_keys=True), encoding="utf-8")
         os.replace(temporary, self._persistence_path)
+
+    @staticmethod
+    def _string_mapping(value: object) -> dict[str, str]:
+        if not isinstance(value, dict) or any(not isinstance(key, str) or not isinstance(item, str) for key, item in value.items()):
+            raise ValueError("Index metadata mappings must contain strings.")
+        return dict(value)

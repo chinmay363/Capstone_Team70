@@ -5,9 +5,9 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
-from hp_rag.domain.models import DeletionResult, Document
+from hp_rag.domain.models import DeletionResult, Document, DocumentChunk
 from hp_rag.exceptions import DatasetError
 from hp_rag.interfaces.providers import DatasetAdapter
 
@@ -22,6 +22,14 @@ class EnronAdapter(DatasetAdapter):
 
     _identifier_fields = ("document_id", "doc_id", "path")
     _content_fields = ("content", "text", "email")
+    _security_fields = frozenset({
+        "security_label", "security_labels", "policy_id", "access_policy",
+        "required_clearance", "allowed_roles", "allowed_departments",
+    })
+    _query_metadata_fields = frozenset({
+        "sender", "recipients", "cc", "bcc", "subject", "mailbox",
+        "department", "timestamp", "date", "thread_id", "source_file",
+    })
 
     def __init__(self, dataset_path: Path):
         self._dataset_path = dataset_path
@@ -37,13 +45,13 @@ class EnronAdapter(DatasetAdapter):
         yielded_identifiers: set[str] = set()
         for path in paths:
             for record in self._read_records(path):
-                document = self.normalize(self._to_document(record, path))
+                document = self.normalize_document(self.parse_document(record, str(path)))
                 if document.document_id in yielded_identifiers:
                     continue
                 yielded_identifiers.add(document.document_id)
                 yield document
 
-    def normalize(self, document: Document) -> Document:
+    def normalize_document(self, document: Document) -> Document:
         lines = []
         for line in document.content.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
             if line.startswith("File:"):
@@ -57,7 +65,23 @@ class EnronAdapter(DatasetAdapter):
             content=normalized_content,
             metadata=document.metadata,
             version=document.version,
+            security_metadata=document.security_metadata,
         )
+
+    def normalize_query_metadata(self, metadata: Mapping[str, str]) -> Mapping[str, str]:
+        return {
+            key: value.strip()
+            for key, value in metadata.items()
+            if key in self._query_metadata_fields and isinstance(value, str) and value.strip()
+        }
+
+    def build_citation_metadata(self, chunk: DocumentChunk) -> Mapping[str, str]:
+        fields = ("dataset", "message_id", "source_file", "mailbox", "thread_id", "subject")
+        return {
+            key: value
+            for key, value in chunk.descriptive_metadata.items()
+            if key in fields and value
+        }
 
     def deletion_result_for(self, document_id: str) -> DeletionResult | None:
         # Source-dataset deletion is not implemented in the current phase.
@@ -98,30 +122,69 @@ class EnronAdapter(DatasetAdapter):
         except (OSError, json.JSONDecodeError) as exc:
             raise DatasetError(f"Unable to parse Enron source file '{path}'.") from exc
 
-    def _to_document(self, record: dict[str, Any], path: Path) -> Document:
+    def parse_document(self, record: Mapping[str, object], source_reference: str) -> Document:
         document_id = self._first_nonempty(record, self._identifier_fields)
         content = self._first_nonempty(record, self._content_fields)
         if document_id is None or content is None:
-            raise DatasetError(f"Enron record in '{path}' lacks required identity or content fields.")
-        source_reference = str(record.get("source_reference") or record.get("path") or path)
-        excluded = set(self._identifier_fields) | set(self._content_fields) | {"source_reference"}
-        metadata = {
-            key: str(value)
-            for key, value in record.items()
-            if key not in excluded and value is not None and not isinstance(value, (dict, list))
-        }
+            raise DatasetError(f"Enron record in '{source_reference}' lacks required identity or content fields.")
+        resolved_source = str(record.get("source_reference") or record.get("path") or source_reference)
         return Document(
             dataset=self.dataset_name,
             document_id=document_id,
-            source_reference=source_reference,
+            source_reference=resolved_source,
             content=content,
-            metadata=metadata,
+            metadata=self.extract_metadata(record, resolved_source),
+            security_metadata=self._extract_security_metadata(record),
         )
 
+    def extract_metadata(self, record: Mapping[str, object], source_reference: str) -> Mapping[str, str]:
+        aliases = {
+            "message_id": ("message_id", "message-id"),
+            "sender": ("sender", "from"),
+            "recipients": ("recipients", "to"),
+            "cc": ("cc",),
+            "bcc": ("bcc",),
+            "subject": ("subject",),
+            "mailbox": ("mailbox", "user"),
+            "department": ("department",),
+            "timestamp": ("timestamp", "date"),
+            "thread_id": ("thread_id", "thread", "conversation_id"),
+        }
+        excluded = set(self._identifier_fields) | set(self._content_fields) | {"source_reference"} | self._security_fields
+        metadata: dict[str, str] = {
+            "dataset": self.dataset_name,
+            "source_file": source_reference,
+            **{
+                key: str(value)
+                for key, value in record.items()
+                if key not in excluded and value is not None and not isinstance(value, (dict, list))
+            },
+        }
+        for name, fields in aliases.items():
+            value = self._first_nonempty(record, fields)
+            if value is not None:
+                metadata[name] = value
+        return metadata
+
+    def _extract_security_metadata(self, record: Mapping[str, object]) -> Mapping[str, str]:
+        return {
+            key: self._stringify(value)
+            for key, value in record.items()
+            if key in self._security_fields and value is not None
+        }
+
     @staticmethod
-    def _first_nonempty(record: dict[str, Any], fields: tuple[str, ...]) -> str | None:
+    def _first_nonempty(record: Mapping[str, object], fields: tuple[str, ...]) -> str | None:
         for field in fields:
             value = record.get(field)
             if isinstance(value, str) and value.strip():
                 return value
         return None
+
+    @staticmethod
+    def _stringify(value: object) -> str:
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (int, float, bool)):
+            return str(value)
+        return repr(value)

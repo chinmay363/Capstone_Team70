@@ -1,13 +1,24 @@
 # Test Status
 
-Last local run: 2026-08-26
+Last local run: 2026-08-30
 
 ```powershell
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
 python -m pytest -q
 ```
 
-Windows backend result after local-demo integration: **137 passed, 8 skipped**.
+Windows backend result with the real `NyuB/openABE-tools` container provider enabled: **159 passed, 3 skipped**.
+
+- Dataset adapter, FinanceBench ingestion/evidence metadata, paragraph-aware
+  chunking metadata separation, BM25 no-persistence, RRF, scoped protected
+  dense/BM25/CKKS retrieval, authorization-safe reranking/calculation, API
+  scope/citations, and FinanceBench global/document-scoped evaluation coverage:
+  **50 passed** in the targeted run.
+- The OpenABE provider uses the real `NyuB/openABE-tools` Docker image selected
+  with `HP_RAG_OPENABE_IMAGE`. The upstream development image built its own
+  OpenABE checks successfully; HP-RAG's real CP-ABE envelope suite then passed
+  **5 passed in 45.04s**. No cryptographic fallback or plaintext replacement
+  was used.
 
 - Local protected-demo bootstrap/HTTP integration: **2 passed**. It verifies
   random ignored runtime-secret creation, PBKDF2-HMAC verifier persistence
@@ -17,8 +28,8 @@ Windows backend result after local-demo integration: **137 passed, 8 skipped**.
   HTTP adapter. External provider doubles are used only in this fast adapter
   test; existing OpenABE/MinIO/Ollama/OpenDP/TenSEAL/FAISS coverage remains
   separately real or provider-focused as documented below.
-- Current local-demo provider smoke rerun: real Windows-host Python → WSL
-  OpenABE **5 passed**; real Windows Ollama embedding plus generation/PPRG
+- Historical local-demo provider smoke: the superseded Windows-host Python →
+  WSL OpenABE provider **5 passed**; real Windows Ollama embedding plus generation/PPRG
   **2 passed**; and a fresh-credential temporary Docker MinIO container
   encrypted-record test **1 passed** (container removed after verification).
 - Frontend `npm run typecheck` and `npm run lint` passed. The unchanged

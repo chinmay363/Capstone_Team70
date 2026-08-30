@@ -1,0 +1,80 @@
+# FinanceBench Evaluation
+
+## Modes
+
+`FinanceBenchEvaluator` reports these modes independently:
+
+- `global_retrieval`: search the complete ingested FinanceBench corpus.
+- `document_scoped_retrieval`: apply the benchmark-linked source-document
+  scope before candidate retrieval.
+
+Do not aggregate or compare these as a single retrieval metric. A
+document-scoped run is a diagnostic for retrieval/reranking/generation inside a
+known source document, not a global-corpus retrieval result.
+
+## Metrics
+
+For each mode the evaluator reports Recall@1/3/5/10, MRR, nDCG@10, evidence
+retrieval success, normalized exact match, token F1, numeric answer accuracy,
+overall answer accuracy, mean retrieval/reranking/generation/privacy-overhead
+latency, median end-to-end latency, and p95 end-to-end latency. Numeric
+accuracy accepts the first numeric answer within 1% (minimum absolute
+tolerance 0.01); review this choice before comparing results with a different
+FinanceBench protocol.
+
+The output artifact stores metrics, question IDs, ranks/success flags, and
+latencies. It does not store question text, gold answers, generated answers,
+context, tokens, vectors, or keys.
+
+## Ablations
+
+`RETRIEVAL_ABLATIONS` defines the explicit quality configurations:
+
+1. `dense_only`
+2. `bm25_only`
+3. `dense_bm25`
+4. `dense_bm25_metadata`
+5. `dense_bm25_reranker`
+6. `optimized_baseline`
+7. `full_hp_rag`
+
+The optimized baseline and full HP-RAG must use the same adapter, chunking,
+dense/BM25/fusion, scope, reranker, calculator configuration, and generation
+model. Their difference is the explicitly selected privacy/security layers.
+Existing immutable Phase 21 Enron artifacts are not altered by this catalog.
+
+## Executed local smoke — 2026-08-30
+
+The local supplied-evidence-page corpus contained 168 deduplicated documents
+and 150 question records. A deliberately small global BM25-only retrieval
+smoke used the first two question records (`N=2`), no embedding model, no
+reranker, no protected provider composition, and no generation model. Its
+Recall@10 was `0.0`; answer accuracy was not measured because generation was
+not invoked. This validates adapter/index wiring only and must not be reported
+as a FinanceBench benchmark result.
+
+## Commands
+
+Inspect the local adapter and available document count without creating any
+index:
+
+```powershell
+python -c "from pathlib import Path; from hp_rag.datasets import FinanceBenchDatasetAdapter; a=FinanceBenchDatasetAdapter(Path('data/financebench')); print(sum(1 for _ in a.iter_documents())); print(sum(1 for _ in a.iter_questions()))"
+```
+
+Score a completed baseline or HP-RAG prediction artifact. The prediction JSON
+must map a FinanceBench ID to `answer`, `retrieved_document_ids`, and optional
+non-negative timing fields; it stays outside the emitted metrics artifact.
+
+```powershell
+python -m hp_rag.experiments.financebench --dataset-path data/financebench --predictions var/financebench/predictions.json --mode global_retrieval --output var/financebench/global_metrics.json --max-questions 25
+python -m hp_rag.experiments.financebench --dataset-path data/financebench --predictions var/financebench/predictions.json --mode document_scoped_retrieval --output var/financebench/document_scoped_metrics.json --max-questions 25
+```
+
+For protected ingestion, explicitly compose the existing real-provider runtime,
+then pass `FinanceBenchDatasetAdapter(Path('data/financebench'), source_mode='evidence')`
+and `runtime.continual_learning` to `DatasetIngestionRunner().ingest(...)`.
+The caller must provide a valid IAM credential and a user authorized for the
+`financebench` dataset. No evaluation result has been fabricated by this
+implementation; run the commands after controlled ingestion and record the
+split, N, model, retrieval configuration, and mode with every result.

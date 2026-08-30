@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from hp_rag.domain.models import (
     ClearanceLevel, ContextCitation, DeletionRequest, Document, Policy, Role,
-    RetrievalRequest, User,
+    MetadataPredicate, RetrievalRequest, RetrievalScope, User,
 )
 from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, ResourceNotFoundError
 
@@ -87,7 +87,10 @@ class FrontendApiService:
         request_id = self._optional_text(payload, "request_id", 128) or str(uuid4())
         top_k = self._positive_int(payload.get("top_k", 5), "top_k", maximum=20)
         user = self._runtime.iam.authenticate(credential)
-        request = RetrievalRequest(request_id, user, question, dataset, purpose, top_k)
+        request = RetrievalRequest(
+            request_id, user, question, dataset, purpose, top_k,
+            scope=self._retrieval_scope(payload.get("retrieval_scope"), dataset),
+        )
         query_vector = self._runtime.embeddings.embed_query(dataset, request_id, question)
         result = self._runtime.generation.generate(request, credential, query_vector)
         return {
@@ -198,7 +201,33 @@ class FrontendApiService:
 
     @staticmethod
     def _citation(value: ContextCitation) -> dict[str, object]:
-        return {"dataset": value.dataset, "document_id": value.document_id, "chunk_id": value.chunk_id, "chunk_index": value.chunk_index, "version": value.version}
+        return {
+            "dataset": value.dataset, "document_id": value.document_id,
+            "chunk_id": value.chunk_id, "chunk_index": value.chunk_index,
+            "version": value.version, "metadata": dict(value.metadata),
+        }
+
+    @staticmethod
+    def _retrieval_scope(value: object, dataset: str) -> RetrievalScope | None:
+        if value is None:
+            return None
+        if not isinstance(value, dict):
+            raise ConfigurationError("retrieval_scope must be an object.")
+        document_ids = FrontendApiService._string_sequence(value.get("document_ids", []))
+        predicates_value = value.get("metadata", {})
+        if not isinstance(predicates_value, dict):
+            raise ConfigurationError("retrieval_scope metadata must be a string mapping.")
+        predicates = tuple(
+            MetadataPredicate(key, item)
+            for key, item in predicates_value.items()
+            if isinstance(key, str) and isinstance(item, str) and key.strip() and item.strip()
+        )
+        if len(predicates) != len(predicates_value):
+            raise ConfigurationError("retrieval_scope metadata must contain non-empty string values.")
+        requested_dataset = value.get("dataset", dataset)
+        if not isinstance(requested_dataset, str) or requested_dataset.strip() != dataset:
+            raise ConfigurationError("retrieval_scope dataset must match the request dataset.")
+        return RetrievalScope(dataset=dataset, document_ids=frozenset(document_ids), predicates=predicates)
 
     @staticmethod
     def _document_status(document_id: str, dataset: str, version: int, lifecycle: str, chunk_count: int) -> dict[str, object]:

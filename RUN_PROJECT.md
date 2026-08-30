@@ -1,7 +1,7 @@
 # HP-RAG Project Runbook
 
 **Repository state documented:** final compliance-audit checkpoint `ecd3bf2`
-**Platform:** Windows host with WSL Ubuntu for OpenABE
+**Platform:** Windows host with Docker Desktop for OpenABE
 **Scope:** reproducible development, verification, evaluation, and the current deployment boundary.
 
 ## Read this first: what can and cannot be started today
@@ -40,9 +40,8 @@ $env:HP_RAG_MINIO_PREFIX='hp-rag/chunks'
 $env:HP_RAG_MINIO_SECURE='false'
 $env:HP_RAG_MINIO_ACCESS_KEY='<read-from-local-secret-store>'
 $env:HP_RAG_MINIO_SECRET_KEY='<read-from-local-secret-store>'
-$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
-$env:HP_RAG_OPENABE_AUTHORITY_DIRECTORY='/home/chinmay/.hp-rag-local-demo/authority'
-$env:HP_RAG_OPENABE_DISTRIBUTION='Ubuntu'
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
+$env:HP_RAG_OPENABE_AUTHORITY_DIRECTORY=(Join-Path (Get-Location) 'var\openabe-authority')
 $env:HP_RAG_OLLAMA_BASE_URL='http://127.0.0.1:11434'
 $env:HP_RAG_EMBEDDING_MODEL='llama3.2:1b'
 $env:HP_RAG_OLLAMA_MODEL='llama3.2:1b'
@@ -158,9 +157,8 @@ The normal protected runtime rejects `HP_RAG_ABLATION_VARIANT` and performance-e
 | `HP_RAG_MINIO_BUCKET` | none | MinIO bucket |
 | `HP_RAG_MINIO_PREFIX` | `hp-rag/chunks` | Object-key prefix |
 | `HP_RAG_MINIO_SECURE` | `true` | TLS setting; local test MinIO uses `false` |
-| `HP_RAG_OPENABE_ROOT` | none | WSL OpenABE root |
-| `HP_RAG_OPENABE_AUTHORITY_DIRECTORY` | none | OpenABE authority material directory |
-| `HP_RAG_OPENABE_DISTRIBUTION` | `Ubuntu` | WSL distribution selected from Windows |
+| `HP_RAG_OPENABE_IMAGE` | none | Locally built `NyuB/openABE-tools` command-tool image |
+| `HP_RAG_OPENABE_AUTHORITY_DIRECTORY` | none | Absolute host directory bind-mounted for OpenABE authority material |
 | `HP_RAG_OLLAMA_BASE_URL` | none | Windows Ollama URL, normally `http://127.0.0.1:11434` |
 | `HP_RAG_OLLAMA_MODEL` | none | HP-RAG generation model |
 | `HP_RAG_EMBEDDING_MODEL` | none | HP-RAG embedding model |
@@ -198,44 +196,33 @@ python -m hp_rag
 
 Expected safe-startup result: JSON reporting `foundation_ready`. It does not start a web server, load providers, or provide protected querying.
 
-## 6. OpenABE / WSL setup and checks
+## 6. OpenABE container setup and checks
 
-The historically verified OpenABE root is:
-
-```text
-/home/chinmay/hp-rag-provider-build/openabe
-```
-
-Set it from Windows PowerShell for Windows-Python tests:
+The provider uses the command-tool image built from the supplied
+[`NyuB/openABE-tools`](https://github.com/NyuB/openABE-tools) repository. Build
+the development image first because its tool-image Dockerfile copies the OpenABE
+binaries and RELIC library from that image:
 
 ```powershell
-$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
+docker build --tag nyub:openabe-dev https://github.com/NyuB/openABE-tools.git#main:images/openabe-dev
+docker build --tag hp-rag-openabe-tool:local https://github.com/NyuB/openABE-tools.git#main:images/openabe-tool
+docker image inspect hp-rag-openabe-tool:local
 ```
 
-From WSL Ubuntu, verify the actual dependency and CLI locations:
-
-```bash
-export HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe
-export LD_LIBRARY_PATH="$HP_RAG_OPENABE_ROOT/deps/root/lib:${LD_LIBRARY_PATH:-}"
-test -f "$HP_RAG_OPENABE_ROOT/deps/root/include/relic/relic.h"
-test -d "$HP_RAG_OPENABE_ROOT/deps/root/lib"
-"$HP_RAG_OPENABE_ROOT/cli/oabe_setup" --help
-```
-
-Supported dispatch modes:
-
-- Windows-hosted Python invokes `wsl.exe -d Ubuntu -- bash -s --`.
-- Linux/WSL-hosted Python invokes native `bash` tooling and never invokes `wsl.exe`.
+Use an absolute host path for authority material. The provider bind-mounts it
+only into each short-lived container at `/authority` and never stores it in the
+application database.
 
 Run the real OpenABE suite from Windows Python:
 
 ```powershell
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
-$env:HP_RAG_OPENABE_ROOT='/home/chinmay/hp-rag-provider-build/openabe'
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
 python -m pytest -q tests/test_openabe_envelope.py
 ```
 
-Historical result: `5 passed`. The current test implementation creates temporary authority state under `/home/chinmay/.hp-rag-openabe-tests`; if a different WSL username/path is used, inspect and adapt the test setup before claiming equivalent verification.
+The tests create authority state beneath their pytest temporary directory. A
+passing container run is required before claiming live OpenABE verification.
 
 ## 7. MinIO setup and real integration check
 
@@ -314,7 +301,7 @@ Production deployments still inject their own services. The explicit local-demo 
 
 ## 10. Backend/API local-demo launcher
 
-`python -m hp_rag.api serve` is the development-only backend process. It loads `Settings`, requires the local-demo marker, loads generated local `RuntimeSecrets`, validates provider configuration, creates the real MinIO client/bucket, verifies local Ollama models and WSL OpenABE authority setup, composes `ProtectedRuntimeFactory`, binds `FrontendHttpApplication` to `127.0.0.1:<HP_RAG_APPLICATION_PORT>`, and calls `serve_forever()` until `Ctrl+C`.
+`python -m hp_rag.api serve` is the development-only backend process. It loads `Settings`, requires the local-demo marker, loads generated local `RuntimeSecrets`, validates provider configuration, creates the real MinIO client/bucket, verifies local Ollama models and the containerized OpenABE authority setup, composes `ProtectedRuntimeFactory`, binds `FrontendHttpApplication` to `127.0.0.1:<HP_RAG_APPLICATION_PORT>`, and calls `serve_forever()` until `Ctrl+C`.
 
 The API contract includes `/api/auth/login`, `/api/query`, and administrator routes for documents, users, policies, monitoring, audit, security, deletion, and lifecycle operations. Every real protected operation must pass backend IAM/policy enforcement; frontend roles are UX only.
 
@@ -347,7 +334,7 @@ The frontend has user query/citation views and administrator views for user, doc
 
 1. Start Windows Ollama and confirm `llama3.2:1b` is listed by `ollama list`.
 2. Start local MinIO using the exact command in the quick start and retain that terminal.
-3. Verify the WSL OpenABE root/CLI in section 6.
+3. Verify the OpenABE container image and Docker engine in section 6.
 4. In the backend terminal set the quick-start environment, run the two bootstrap commands on first use, then run `python -m hp_rag.api serve`.
 5. In the frontend terminal set `HP_RAG_BACKEND_URL`, run `npm run dev`, then open `http://localhost:3000`.
 6. Sign in as `demo-admin`, use **Add document**, and submit a small non-secret example with an ID such as `demo-enron-001`, version `1`, and a source reference such as `local-demo`.
@@ -414,13 +401,13 @@ python -m hp_rag.experiments.ablations import-baseline --source-results enron_ra
 For a bounded protected run, configure OpenABE, MinIO, and Ollama as in sections 6–8, choose an unused output directory, then run one command per variant:
 
 ```powershell
-python -m hp_rag.experiments.ablations run-real --variant baseline_abe --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21 --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
-python -m hp_rag.experiments.ablations run-real --variant baseline_abe_dp --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21 --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
-python -m hp_rag.experiments.ablations run-real --variant baseline_abe_dp_he --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21 --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
-python -m hp_rag.experiments.ablations run-real --variant full_hp_rag --sample-size 2 --seed 21 --authority-directory /home/chinmay/.hp-rag-phase21 --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
+python -m hp_rag.experiments.ablations run-real --variant baseline_abe --sample-size 2 --seed 21 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase21') --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
+python -m hp_rag.experiments.ablations run-real --variant baseline_abe_dp --sample-size 2 --seed 21 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase21') --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
+python -m hp_rag.experiments.ablations run-real --variant baseline_abe_dp_he --sample-size 2 --seed 21 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase21') --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
+python -m hp_rag.experiments.ablations run-real --variant full_hp_rag --sample-size 2 --seed 21 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase21') --output-dir var/experiments/phase21/results-rerun-YYYYMMDD
 ```
 
-Required variables: `HP_RAG_OLLAMA_BASE_URL`, `HP_RAG_EMBEDDING_MODEL`, `HP_RAG_MINIO_ENDPOINT`, `HP_RAG_MINIO_BUCKET`, `HP_RAG_MINIO_ACCESS_KEY`, `HP_RAG_MINIO_SECRET_KEY`, and `HP_RAG_OPENABE_ROOT`; full HP-RAG also needs `HP_RAG_OLLAMA_MODEL`. Each output manifest records configuration fingerprint, seed, actual measured metrics, provider configuration, and artifacts. Never reuse an output directory.
+Required variables: `HP_RAG_OLLAMA_BASE_URL`, `HP_RAG_EMBEDDING_MODEL`, `HP_RAG_MINIO_ENDPOINT`, `HP_RAG_MINIO_BUCKET`, `HP_RAG_MINIO_ACCESS_KEY`, `HP_RAG_MINIO_SECRET_KEY`, and `HP_RAG_OPENABE_IMAGE`; full HP-RAG also needs `HP_RAG_OLLAMA_MODEL`. Each output manifest records configuration fingerprint, seed, actual measured metrics, provider configuration, and artifacts. Never reuse an output directory.
 
 ## 16. Phase 22 performance/scalability framework
 
@@ -428,10 +415,10 @@ Performance uses append-only artifacts and isolated experiment configuration. It
 
 ```powershell
 python -m hp_rag.experiments.performance --variant baseline --output-dir var/experiments/phase22/rerun-YYYYMMDD/baseline
-python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 2 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/n2 --output-dir var/experiments/phase22/rerun-YYYYMMDD/protected-n2
-python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/n3 --output-dir var/experiments/phase22/rerun-YYYYMMDD/protected-n3
-python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 2 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/full-n2 --output-dir var/experiments/phase22/rerun-YYYYMMDD/full-n2
-python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 3 --seed 22 --authority-directory /home/chinmay/.hp-rag-phase22/full-n3 --output-dir var/experiments/phase22/rerun-YYYYMMDD/full-n3
+python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 2 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\n2') --output-dir var/experiments/phase22/rerun-YYYYMMDD/protected-n2
+python -m hp_rag.experiments.performance --variant baseline_abe_dp_he --sample-size 3 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\n3') --output-dir var/experiments/phase22/rerun-YYYYMMDD/protected-n3
+python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 2 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\full-n2') --output-dir var/experiments/phase22/rerun-YYYYMMDD/full-n2
+python -m hp_rag.experiments.performance --variant full_hp_rag --sample-size 3 --seed 22 --authority-directory (Join-Path (Get-Location) 'var\hp-rag-phase22\full-n3') --output-dir var/experiments/phase22/rerun-YYYYMMDD/full-n3
 ```
 
 Use the protected-provider environment from section 15 with a dedicated experiment bucket/prefix. Results record component and end-to-end timing, configuration fingerprint, workload/seed, providers, and available storage/memory/throughput observations. The bounded study could not complete `n=4` because a local Ollama embedding request timed out at 30 seconds; do not record zero or extrapolated metrics for unavailable work.
@@ -485,7 +472,7 @@ Provider smoke tests prove selected tool/service reachability and invariants. Th
 - DP release-decision randomized response is not a claim of semantic differential privacy for all data/model behaviour. Follow `PRIVACY.md` for mechanism-specific claims and bounds.
 - Deletion removes/inactivates object, index, policy, and metadata references and applies KMA lifecycle handling; it is not model-weight machine unlearning.
 - A frontend role or hidden button is never authorization. Backend PEP/PDP/KMA checks remain authoritative.
-- Keep WSL OpenABE authority/test material and MinIO buckets local, segregated, and cleaned after experiments.
+- Keep OpenABE authority/test material and MinIO buckets local, segregated, and cleaned after experiments.
 
 ## 20. Troubleshooting
 
@@ -494,9 +481,9 @@ Provider smoke tests prove selected tool/service reachability and invariants. Th
 | `python -m hp_rag` reports `foundation_ready` but no port listens | Expected: it is a safe startup check, not an HTTP server. |
 | Frontend reports backend not configured | In the frontend terminal, set `HP_RAG_BACKEND_URL='http://127.0.0.1:8000'`, then start the local protected backend with `python -m hp_rag.api serve`. |
 | Login/query fails in the UI | Confirm `HP_RAG_LOCAL_DEMO=true`, complete `python -m hp_rag.api bootstrap` and `python -m hp_rag.api bootstrap-users`, then check the backend terminal for a non-secret provider/configuration error. Do not use test fakes. |
-| `wsl.exe` is attempted by WSL Python | Native WSL must invoke bash, not `wsl.exe`; verify the installed provider code and OpenABE root. |
-| OpenABE cannot find `relic/relic.h` | RELIC did not build/install under `$HP_RAG_OPENABE_ROOT/deps/root`; repair that OpenABE build, then repeat section 6. |
-| OpenABE test is skipped | Set `HP_RAG_OPENABE_ROOT` and run the focused suite from Windows Python. |
+| Docker cannot connect to its engine | Start Docker Desktop and wait until `docker version` reports a server version. |
+| OpenABE container cannot start | Rebuild both images from `NyuB/openABE-tools` in section 6; the tool image requires the `nyub:openabe-dev` build image. |
+| OpenABE test is skipped | Set `HP_RAG_OPENABE_IMAGE` to the locally built tool image and run the focused suite from Windows Python. |
 | MinIO test is skipped or cannot connect | Set `HP_RAG_RUN_MINIO_INTEGRATION=1`, endpoint, bucket, credentials, and `HP_RAG_MINIO_SECURE=false` for the documented local container. |
 | Ollama test skips/fails | Start Windows Ollama, check `ollama list`, configure the documented model, and enable the relevant test flag. |
 | `npm run build` reports `spawn EPERM` | The current Codex desktop sandbox can deny Next.js worker-process creation. Run the unchanged audited frontend build from a normal Windows terminal/session; do not weaken type/lint checks or change the app to bypass it. |

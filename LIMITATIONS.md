@@ -6,8 +6,10 @@
   certificate management, service identity, and secret injection remain
   required deployment controls; the prototype does not claim them as locally
   verified.
-- The WSL Python environment used for OpenABE verification does not currently
-  have TenSEAL, OpenDP, or FAISS for a complete WSL regression run.
+- The `NyuB/openABE-tools` container envelope suite is verified locally. It
+  remains a development-provider boundary: authority material is host-local
+  and bind-mounted only into short-lived tool containers, not a production HSM
+  or managed key service.
 - The local KMA root-key provider and in-process authorization capability are
   development boundaries, not enterprise HSM/KMS or service isolation.
 - Embedding DP guarantees depend on configured clipping/sensitivity. Output DP
@@ -74,3 +76,11 @@
   are not instrumented by the current providers. The runner reports serialized
   FAISS index bytes and encrypted object bytes where measurable, and marks
   unavailable values rather than substituting zeros.
+- FinanceBench currently has adapter, ingestion, hybrid retrieval, and scoring
+  support, but no controlled full protected ingestion or model-backed benchmark
+  run has completed. The 2026-08-30 `N=2` BM25-only supplied-evidence smoke
+  returned Recall@10 0.0 and did not invoke generation; it is not a utility or
+  accuracy result. BM25 tokens remain process-memory-only and require
+  controlled re-ingestion after restart. The current desktop session also
+  cannot access WSL OpenABE (`E_ACCESS_DENIED`), so live envelope verification
+  must be rerun after host access is restored.

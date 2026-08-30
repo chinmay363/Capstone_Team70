@@ -29,6 +29,21 @@
   and sensitive information and must be handled accordingly.
 - Dataset files: not committed to Git.
 
+## Active dataset: FinanceBench
+
+- Source: local `data/financebench/data/financebench_open_source.jsonl`,
+  document information JSONL, and optional local PDFs.
+- Current adapter: `hp_rag.datasets.FinanceBenchDatasetAdapter`.
+- Default ingestion representation: deduplicated supplied evidence-page text,
+  which retains available page/source-document metadata without requiring OCR.
+  `source_mode=pdf` uses optional `pypdf` page text; `auto` prefers evidence.
+- Available descriptive metadata is normalized only when supplied: company,
+  ticker, fiscal/filing year, report type, source document, page, section, and
+  source filename. Security metadata remains separate from these fields.
+- Evaluation supports distinct global and document-scoped modes. No current
+  FinanceBench retrieval or generation accuracy claim is recorded.
+- Dataset files are not committed to Git.
+
 ## Future dataset: DocVQA
 
 DocVQA is not implemented, is not registered, and is not required for this

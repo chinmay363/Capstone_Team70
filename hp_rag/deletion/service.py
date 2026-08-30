@@ -12,6 +12,7 @@ from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, Del
 from hp_rag.identity import IAMService
 from hp_rag.kma import KeyManagementService
 from hp_rag.policy import PolicyEnforcementPoint, PolicyRepository
+from hp_rag.retrieval import BM25LexicalIndex
 from hp_rag.vector_index import FaissProtectedVectorIndex
 
 
@@ -33,6 +34,7 @@ class DeletionService:
         kma: KeyManagementService,
         operations: DeletionOperationRepository,
         observability: ObservabilityService | None = None,
+        lexical_index: BM25LexicalIndex | None = None,
     ) -> None:
         self._iam = iam
         self._pep = pep
@@ -42,6 +44,7 @@ class DeletionService:
         self._kma = kma
         self._operations = operations
         self._observability = observability
+        self._lexical_index = lexical_index
 
     def delete(self, request: DeletionRequest, credential: str) -> DeletionResult:
         """Authorize and complete, or safely leave retryable, deletion work."""
@@ -80,12 +83,16 @@ class DeletionService:
             raise DeletionVerificationError("Deletion operation was not found.")
         storage_deleted = all(self._record_absent(target.chunk_id) for target in operation.targets)
         faiss_updated = all(self._index.metadata_for(target.chunk_id) is None for target in operation.targets)
+        lexical_updated = self._lexical_index is None or all(
+            self._lexical_index.metadata_for(target.chunk_id) is None for target in operation.targets
+        )
         policy_references_removed = self._policies_verified(operation.targets)
         key_destroyed = all(self._kma.key_status(target.encryption_key_id) == "destroyed" for target in operation.targets)
         checks = {
             "storage_deleted": storage_deleted,
             "embedding_deleted": faiss_updated,
             "faiss_updated": faiss_updated,
+            "lexical_updated": lexical_updated,
             "he_reference_removed": faiss_updated,
             "metadata_removed": storage_deleted,
             "policy_references_removed": policy_references_removed,
@@ -93,7 +100,7 @@ class DeletionService:
             "continual_learning_checked": True,
             "key_revoked": all(self._kma.key_status(target.encryption_key_id) in {"revoked", "destroyed"} for target in operation.targets),
             "key_destroyed": key_destroyed,
-            "retrieval_verification_passed": storage_deleted and faiss_updated,
+            "retrieval_verification_passed": storage_deleted and faiss_updated and lexical_updated,
         }
         verified = all(checks.values())
         result = DeletionVerificationResult(request_id, operation.document_id, verified, checks)
@@ -106,6 +113,8 @@ class DeletionService:
                 self._kma.revoke_key(target.encryption_key_id, "deletion")
             for target in operation.targets:
                 self._index.delete(target.chunk_id)
+                if self._lexical_index is not None:
+                    self._lexical_index.delete(target.chunk_id)
             for target in operation.targets:
                 self._storage.delete_encrypted_chunk(target.chunk_id)
             for policy_id in {target.policy_id for target in operation.targets if target.policy_id}:

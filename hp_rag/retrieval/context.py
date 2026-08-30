@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Sequence
 
-from hp_rag.domain.models import DocumentChunk, RetrievalRequest
+from hp_rag.domain.models import DocumentChunk, RetrievalRequest, RetrievalScope
 from hp_rag.audit import ObservabilityService
 from hp_rag.deletion.repositories import DeletionOperationRepository
 from hp_rag.continual import DocumentVersionRepository
@@ -173,5 +173,9 @@ class ContextReconstructionService:
             or protected.dataset != request.dataset
             or protected.purpose != request.purpose
             or protected.top_k != request.top_k
+            or (
+                protected.scope is not None
+                and protected.scope != (request.scope or RetrievalScope(dataset=request.dataset))
+            )
         ):
             raise AuthorizationDeniedError("Protected retrieval does not match the authenticated request.")

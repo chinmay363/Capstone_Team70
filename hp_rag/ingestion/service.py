@@ -36,7 +36,7 @@ class DocumentIngestionService:
 
     def prepare_adapter(self, adapter: DatasetAdapter) -> Iterable[PreparedDocument]:
         for document in adapter.iter_documents():
-            yield self.prepare_document(adapter.normalize(document))
+            yield self.prepare_document(adapter.normalize_document(document))
 
     def prepare_document(self, document: Document) -> PreparedDocument:
         assigned_chunks = []

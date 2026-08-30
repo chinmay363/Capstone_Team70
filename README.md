@@ -13,7 +13,7 @@ The canonical baseline real-generation condition remains subject to the
 documented local Ollama capacity blocker.
 The protected path includes versioned continual
 learning, deletion/unlearning, and a light-only Next.js/TypeScript frontend
-that communicates only with backend-authoritative APIs. Real OpenABE/WSL,
+that communicates only with backend-authoritative APIs. Real containerized OpenABE,
 Windows-host Ollama, and live Windows MinIO verification remain documented in
 the implementation status.
 

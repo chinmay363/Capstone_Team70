@@ -19,7 +19,7 @@ class AuditService:
     _allowed_metadata = frozenset({
         "action", "authorized_count", "candidate_count", "dataset", "delta", "epsilon",
         "error_type", "operation_id", "operation_type", "policy_id", "purpose",
-        "query_reference", "refined_count", "request_id", "service", "status",
+        "query_reference", "refined_count", "lexical_count", "fused_count", "request_id", "service", "status",
         "top_k", "version", "latency_ms",
     })
     _forbidden_fragments = frozenset({

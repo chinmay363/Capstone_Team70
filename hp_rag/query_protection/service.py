@@ -6,7 +6,7 @@ import hashlib
 import hmac
 from dataclasses import dataclass
 
-from hp_rag.domain.models import AuditEvent, CandidateChunk, PrivacyOperation, RetrievalRequest
+from hp_rag.domain.models import AuditEvent, CandidateChunk, PrivacyOperation, RetrievalRequest, RetrievalScope
 from hp_rag.exceptions import ConfigurationError, PrivacyBudgetExhaustedError
 from hp_rag.interfaces.providers import VectorIndexProvider
 from hp_rag.privacy.budgets import PrivacyBudgetManager
@@ -23,6 +23,8 @@ class ProtectedQuery:
     top_k: int
     query_reference: str
     privacy_operation_id: str | None
+    scope_fingerprint: str = ""
+    scope: RetrievalScope | None = None
 
 
 class QueryProtectionService:
@@ -39,6 +41,8 @@ class QueryProtectionService:
         if not request.user.is_active or not request.query.strip() or request.top_k <= 0:
             raise ConfigurationError("An active user, non-empty transient query, and positive top_k are required.")
         reference = hmac.new(self._reference_key, request.query.encode("utf-8"), hashlib.sha256).hexdigest()
+        scope_value = request.scope.fingerprint() if request.scope is not None else ""
+        scope_fingerprint = hmac.new(self._reference_key, scope_value.encode("utf-8"), hashlib.sha256).hexdigest()
         operation_id = None
         if self._epsilon:
             if self._budgets is None:
@@ -47,13 +51,28 @@ class QueryProtectionService:
             operation = PrivacyOperation(f"query-reference:{request.request_id}", "query_privacy_reservation", self._epsilon, 0.0)
             self._budgets.consume(budget_id, operation)
             operation_id = operation.operation_id
-        return ProtectedQuery(request.request_id, request.user.user_id, request.dataset, request.purpose, request.top_k, reference, operation_id)
+        return ProtectedQuery(
+            request.request_id, request.user.user_id, request.dataset, request.purpose,
+            request.top_k, reference, operation_id, scope_fingerprint,
+            request.scope,
+        )
 
-    def candidates(self, protected: ProtectedQuery, query_vector: tuple[float, ...], index: VectorIndexProvider) -> tuple[CandidateChunk, ...]:
+    def candidates(
+        self,
+        protected: ProtectedQuery,
+        query_vector: tuple[float, ...],
+        index: VectorIndexProvider,
+        *,
+        top_k: int | None = None,
+        scope: RetrievalScope | None = None,
+    ) -> tuple[CandidateChunk, ...]:
         """Handoff a transient encoded vector to ANN without exposing query text."""
         if not query_vector:
             raise ConfigurationError("A non-empty transient query vector is required.")
-        return tuple(index.search(query_vector, protected.top_k))
+        candidate_count = protected.top_k if top_k is None else top_k
+        if candidate_count <= 0:
+            raise ConfigurationError("A positive protected candidate count is required.")
+        return tuple(index.search(query_vector, candidate_count, scope))
 
     @staticmethod
     def audit_event(protected: ProtectedQuery, outcome: str) -> AuditEvent:

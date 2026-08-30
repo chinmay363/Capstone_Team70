@@ -44,7 +44,7 @@ def test_registry_selects_enron_without_core_dataset_conditionals(tmp_path: Path
     adapter = registry.create("enron", tmp_path)
 
     assert adapter.dataset_name == "enron"
-    assert registry.registered_datasets == frozenset({"enron"})
+    assert registry.registered_datasets == frozenset({"enron", "financebench"})
 
 
 def test_unregistered_future_dataset_is_not_silently_supported(tmp_path: Path) -> None:

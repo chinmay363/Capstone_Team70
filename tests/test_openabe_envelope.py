@@ -1,7 +1,7 @@
 """Real OpenABE CP-ABE envelope-encryption integration tests.
 
-Set HP_RAG_OPENABE_ROOT to the absolute WSL path of a verified OpenABE build
-to run these tests. They intentionally skip instead of substituting a mock.
+Set HP_RAG_OPENABE_IMAGE to a built NyuB/openABE-tools image to run these
+tests. They intentionally skip instead of substituting a mock.
 """
 
 from __future__ import annotations
@@ -24,10 +24,10 @@ from hp_rag.kma import InMemoryProtectedKeyRepository, KeyManagementService, Loc
 from hp_rag.policy import AuthorizationGrantIssuer
 
 
-OPENABE_ROOT = os.environ.get("HP_RAG_OPENABE_ROOT")
+OPENABE_IMAGE = os.environ.get("HP_RAG_OPENABE_IMAGE")
 pytestmark = pytest.mark.skipif(
-    not OPENABE_ROOT,
-    reason="Requires HP_RAG_OPENABE_ROOT pointing to a real WSL OpenABE build.",
+    not OPENABE_IMAGE,
+    reason="Requires HP_RAG_OPENABE_IMAGE pointing to a real openABE-tools image.",
 )
 
 
@@ -47,8 +47,8 @@ def make_storage(tmp_path: Path) -> tuple[EncryptedChunkStorageService, KeyManag
         issuer,
     )
     provider = OpenABECommandProvider(
-        openabe_root=OPENABE_ROOT or "",
-        authority_directory=f"/home/chinmay/.hp-rag-openabe-tests/{uuid4()}",
+        openabe_image=OPENABE_IMAGE or "",
+        authority_directory=str(tmp_path / "openabe-authority" / str(uuid4())),
     )
     return EncryptedChunkStorageService(kma, InMemoryEncryptedChunkRepository(), provider, CPABEPolicyTranslator(), protected_mode=True), kma, provider, issuer
 

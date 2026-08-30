@@ -94,14 +94,31 @@ class Settings:
     minio_bucket: str | None
     minio_prefix: str
     minio_secure: bool
-    openabe_root: str | None
+    openabe_image: str | None
     openabe_authority_directory: str | None
-    openabe_distribution: str
     iam_token_issuer: str
     iam_token_ttl: timedelta
     iam_token_signing_key_reference: str | None
     application_port: int
     ablation_variant: str | None
+    retrieval_dense_enabled: bool
+    retrieval_bm25_enabled: bool
+    retrieval_metadata_filtering_enabled: bool
+    retrieval_fusion_strategy: str
+    retrieval_dense_k: int
+    retrieval_lexical_k: int
+    retrieval_fused_k: int
+    retrieval_dense_weight: float
+    retrieval_lexical_weight: float
+    retrieval_rrf_rank_constant: int
+    reranking_enabled: bool
+    reranking_model: str | None
+    reranking_top_k: int
+    reranking_allow_fallback: bool
+    calculation_enabled: bool
+    financebench_source_mode: str
+    evaluation_global_retrieval: bool
+    evaluation_document_scoped_retrieval: bool
 
     @property
     def dataset_root(self) -> Path:
@@ -189,17 +206,36 @@ class Settings:
             minio_bucket=source.get("HP_RAG_MINIO_BUCKET"),
             minio_prefix=source.get("HP_RAG_MINIO_PREFIX", "hp-rag/chunks"),
             minio_secure=_read_bool("HP_RAG_MINIO_SECURE", source.get("HP_RAG_MINIO_SECURE", "true")),
-            openabe_root=source.get("HP_RAG_OPENABE_ROOT"),
+            openabe_image=source.get("HP_RAG_OPENABE_IMAGE"),
             openabe_authority_directory=source.get("HP_RAG_OPENABE_AUTHORITY_DIRECTORY"),
-            openabe_distribution=source.get("HP_RAG_OPENABE_DISTRIBUTION", "Ubuntu"),
             iam_token_issuer=source.get("HP_RAG_IAM_TOKEN_ISSUER", "hp-rag-local"),
             iam_token_ttl=timedelta(seconds=iam_ttl_seconds),
             iam_token_signing_key_reference=source.get("HP_RAG_IAM_TOKEN_SIGNING_KEY_REFERENCE"),
             application_port=port,
             ablation_variant=source.get("HP_RAG_ABLATION_VARIANT") or None,
+            retrieval_dense_enabled=_read_bool("HP_RAG_RETRIEVAL_DENSE_ENABLED", source.get("HP_RAG_RETRIEVAL_DENSE_ENABLED", "true")),
+            retrieval_bm25_enabled=_read_bool("HP_RAG_RETRIEVAL_BM25_ENABLED", source.get("HP_RAG_RETRIEVAL_BM25_ENABLED", "true")),
+            retrieval_metadata_filtering_enabled=_read_bool("HP_RAG_RETRIEVAL_METADATA_FILTERING_ENABLED", source.get("HP_RAG_RETRIEVAL_METADATA_FILTERING_ENABLED", "true")),
+            retrieval_fusion_strategy=source.get("HP_RAG_RETRIEVAL_FUSION_STRATEGY", "reciprocal_rank_fusion").strip(),
+            retrieval_dense_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_DENSE_K", source.get("HP_RAG_RETRIEVAL_DENSE_K", "20")) or 20,
+            retrieval_lexical_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_LEXICAL_K", source.get("HP_RAG_RETRIEVAL_LEXICAL_K", "20")) or 20,
+            retrieval_fused_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_FUSED_K", source.get("HP_RAG_RETRIEVAL_FUSED_K", "20")) or 20,
+            retrieval_dense_weight=_read_positive_float("HP_RAG_RETRIEVAL_DENSE_WEIGHT", source.get("HP_RAG_RETRIEVAL_DENSE_WEIGHT", "1.0")),
+            retrieval_lexical_weight=_read_positive_float("HP_RAG_RETRIEVAL_LEXICAL_WEIGHT", source.get("HP_RAG_RETRIEVAL_LEXICAL_WEIGHT", "1.0")),
+            retrieval_rrf_rank_constant=_read_optional_positive_int("HP_RAG_RETRIEVAL_RRF_RANK_CONSTANT", source.get("HP_RAG_RETRIEVAL_RRF_RANK_CONSTANT", "60")) or 60,
+            reranking_enabled=_read_bool("HP_RAG_RERANKING_ENABLED", source.get("HP_RAG_RERANKING_ENABLED", "false")),
+            reranking_model=source.get("HP_RAG_RERANKING_MODEL") or None,
+            reranking_top_k=_read_optional_positive_int("HP_RAG_RERANKING_TOP_K", source.get("HP_RAG_RERANKING_TOP_K", "5")) or 5,
+            reranking_allow_fallback=_read_bool("HP_RAG_RERANKING_ALLOW_FALLBACK", source.get("HP_RAG_RERANKING_ALLOW_FALLBACK", "false")),
+            calculation_enabled=_read_bool("HP_RAG_CALCULATION_ENABLED", source.get("HP_RAG_CALCULATION_ENABLED", "false")),
+            financebench_source_mode=source.get("HP_RAG_FINANCEBENCH_SOURCE_MODE", "evidence").strip().lower(),
+            evaluation_global_retrieval=_read_bool("HP_RAG_EVALUATION_GLOBAL_RETRIEVAL", source.get("HP_RAG_EVALUATION_GLOBAL_RETRIEVAL", "true")),
+            evaluation_document_scoped_retrieval=_read_bool("HP_RAG_EVALUATION_DOCUMENT_SCOPED_RETRIEVAL", source.get("HP_RAG_EVALUATION_DOCUMENT_SCOPED_RETRIEVAL", "true")),
         )
         if not settings.dataset_name:
             raise ConfigurationError("HP_RAG_DATASET must not be empty.")
+        if settings.financebench_source_mode not in {"evidence", "pdf", "auto"}:
+            raise ConfigurationError("HP_RAG_FINANCEBENCH_SOURCE_MODE must be evidence, pdf, or auto.")
         return settings
 
     def ensure_runtime_directories(self) -> None:

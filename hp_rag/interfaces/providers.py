@@ -21,6 +21,7 @@ from hp_rag.domain.models import (
     PrivacyOperation,
     RetrievalRequest,
     RetrievalResult,
+    RetrievalScope,
     User,
 )
 
@@ -134,7 +135,12 @@ class HomomorphicEncryptionProvider(ABC):
 
 class VectorIndexProvider(ABC):
     @abstractmethod
-    def search(self, query_vector: Sequence[float], top_k: int) -> Sequence[CandidateChunk]:
+    def search(
+        self,
+        query_vector: Sequence[float],
+        top_k: int,
+        scope: RetrievalScope | None = None,
+    ) -> Sequence[CandidateChunk]:
         """Return non-content ANN candidates for later authorization and refinement."""
 
 
@@ -153,6 +159,13 @@ class AuditRepository(ABC):
 
 
 class DatasetAdapter(ABC):
+    """Dataset-specific parsing and descriptive-metadata boundary.
+
+    Security policy, classification, encryption, privacy, and retrieval stay
+    outside this adapter.  Adapters only normalize source material into the
+    common domain shape and provide non-security metadata capabilities.
+    """
+
     @property
     @abstractmethod
     def dataset_name(self) -> str:
@@ -163,8 +176,28 @@ class DatasetAdapter(ABC):
         """Read source records and convert them into the common Document model."""
 
     @abstractmethod
-    def normalize(self, document: Document) -> Document:
+    def parse_document(self, record: Mapping[str, object], source_reference: str) -> Document:
+        """Parse one source record into a common document without security processing."""
+
+    @abstractmethod
+    def extract_metadata(self, record: Mapping[str, object], source_reference: str) -> Mapping[str, str]:
+        """Return only descriptive source metadata that is actually present."""
+
+    @abstractmethod
+    def normalize_document(self, document: Document) -> Document:
         """Apply dataset-specific normalization before generic chunking."""
+
+    def normalize(self, document: Document) -> Document:
+        """Compatibility alias for established ingestion callers."""
+        return self.normalize_document(document)
+
+    @abstractmethod
+    def normalize_query_metadata(self, metadata: Mapping[str, str]) -> Mapping[str, str]:
+        """Validate high-confidence metadata before it becomes an optional scope."""
+
+    @abstractmethod
+    def build_citation_metadata(self, chunk: DocumentChunk) -> Mapping[str, str]:
+        """Select citation fields derivable from one authorized chunk."""
 
     @abstractmethod
     def deletion_result_for(self, document_id: str) -> DeletionResult | None:

@@ -314,7 +314,7 @@ def _verify_ollama_models(settings: Settings) -> None:
 
 def _verify_openabe(settings: Settings) -> None:
     provider = OpenABECommandProvider(
-        settings.openabe_root or "", settings.openabe_authority_directory or "", settings.openabe_distribution,
+        settings.openabe_image or "", settings.openabe_authority_directory or "",
     )
     provider.setup()
 

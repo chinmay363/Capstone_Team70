@@ -22,6 +22,7 @@ from hp_rag.ingestion import DocumentIngestionService
 from hp_rag.kma import KeyManagementService
 from hp_rag.policy import PolicyEnforcementPoint, PolicyRepository
 from hp_rag.privacy import EmbeddingPrivacyService
+from hp_rag.retrieval import BM25LexicalIndex
 from hp_rag.vector_index import FaissProtectedVectorIndex
 
 
@@ -60,6 +61,7 @@ class ContinualLearningService:
         deletion_operations: DeletionOperationRepository | None = None,
         observability: ObservabilityService | None = None,
         request_binding_key: bytes | None = None,
+        lexical_index: BM25LexicalIndex | None = None,
     ) -> None:
         self._iam = iam
         self._ingestion = ingestion
@@ -74,6 +76,7 @@ class ContinualLearningService:
         self._operations = operations
         self._deletion_operations = deletion_operations
         self._observability = observability
+        self._lexical_index = lexical_index
         if request_binding_key is None or len(request_binding_key) < 32:
             raise ConfigurationError("Continual-learning request binding key must contain at least 32 bytes.")
         self._request_binding_key = request_binding_key
@@ -92,6 +95,7 @@ class ContinualLearningService:
             self._persist_policies(prepared.policies)
             operation = self._stage_encrypted_records(operation, prepared.chunks, user)
             self._stage_protected_embeddings(prepared.chunks)
+            self._stage_lexical_index(prepared.chunks)
             self._erase_predecessors(operation)
             self._activate(operation)
         except Exception as exc:
@@ -183,6 +187,14 @@ class ContinualLearningService:
             protected = self._privacy.protect(embedding, chunk.classification.privacy_level)
             self._index.insert(chunk, protected)
 
+    def _stage_lexical_index(self, chunks) -> None:
+        """Build the trusted in-memory lexical branch from transient ingestion text."""
+        if self._lexical_index is None:
+            return
+        for chunk in chunks:
+            if self._lexical_index.metadata_for(chunk.chunk_id) is None:
+                self._lexical_index.insert(chunk)
+
     def _erase_predecessors(self, operation: ContinualOperation) -> None:
         """Erase old keys before opening the new version to prevent stale access."""
         for target in operation.previous_targets:
@@ -191,6 +203,8 @@ class ContinualLearningService:
                 self._kma.revoke_key(target.encryption_key_id, "superseded_version")
         for target in operation.previous_targets:
             self._index.delete(target.chunk_id)
+            if self._lexical_index is not None:
+                self._lexical_index.delete(target.chunk_id)
             self._storage.delete_encrypted_chunk(target.chunk_id)
         for policy_id in {item.policy_id for item in operation.previous_targets if item.policy_id}:
             if not self._storage.has_policy_reference(policy_id):
@@ -224,7 +238,9 @@ class ContinualLearningService:
             {
                 "dataset": document.dataset, "document_id": document.document_id,
                 "source_reference": document.source_reference, "content": document.content,
-                "metadata": dict(sorted(document.metadata.items())), "version": document.version,
+                "metadata": dict(sorted(document.metadata.items())),
+                "security_metadata": dict(sorted(document.security_metadata.items())),
+                "version": document.version,
             },
             sort_keys=True, separators=(",", ":"),
         ).encode("utf-8")

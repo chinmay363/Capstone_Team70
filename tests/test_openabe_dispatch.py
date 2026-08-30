@@ -1,25 +1,21 @@
-"""Host-dispatch tests for the OpenABE command provider."""
+"""Docker-dispatch tests for the OpenABE command provider."""
 
 from __future__ import annotations
 
-from hp_rag.encryption import OpenABECommandProvider
+from hp_rag.encryption import OpenABEDockerProvider
 
 
-def provider() -> OpenABECommandProvider:
-    return OpenABECommandProvider("/opt/openabe", "/srv/hp-rag/openabe", "Ubuntu")
+def provider(tmp_path) -> OpenABEDockerProvider:
+    return OpenABEDockerProvider("hp-rag-openabe-tool:local", str(tmp_path / "openabe-authority"))
 
 
-def test_windows_host_dispatches_to_wsl(monkeypatch) -> None:
-    monkeypatch.setattr("hp_rag.encryption.openabe.platform.system", lambda: "Windows")
+def test_provider_dispatches_to_isolated_docker_tool_container(tmp_path) -> None:
+    instance = provider(tmp_path)
+    authority = (tmp_path / "openabe-authority").resolve()
 
-    assert provider()._command_for_host(("arg-1", "arg-2")) == [
-        "wsl.exe", "-d", "Ubuntu", "--", "bash", "-s", "--", "arg-1", "arg-2"
-    ]
-
-
-def test_linux_or_wsl_host_dispatches_to_native_bash(monkeypatch) -> None:
-    monkeypatch.setattr("hp_rag.encryption.openabe.platform.system", lambda: "Linux")
-
-    assert provider()._command_for_host(("arg-1", "arg-2")) == [
-        "bash", "-s", "--", "arg-1", "arg-2"
+    assert instance._command(("arg-1", "arg-2")) == [
+        "docker", "run", "--rm", "-i", "--network", "none", "--mount",
+        f"type=bind,src={authority},dst=/authority",
+        "--workdir", "/authority", "--entrypoint", "/bin/bash",
+        "hp-rag-openabe-tool:local", "-s", "--", "arg-1", "arg-2",
     ]

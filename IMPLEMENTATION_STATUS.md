@@ -1,10 +1,50 @@
 # Implementation Status
 
-Current Phase: Final audit remediation — explicit local protected demo bootstrap
-Current Status: Phases 0–22 remain IMPLEMENTED and VERIFIED. The audited protected runtime is now reachable through an explicit development-only local composition without changing research results or production defaults.
-Last Updated: 2026-08-26
-Last Verified: 2026-08-26 final audit
-Next Task: No new research/algorithmic phase is authorized.
+Current Phase: Dataset-agnostic retrieval and FinanceBench upgrade
+Current Status: Phases 0–22 remain preserved. The shared protected runtime now supports Enron and FinanceBench adapters, memory-only hybrid dense/BM25 retrieval, generic metadata scopes, CKKS refinement, and post-authorization reranking boundaries.
+Last Updated: 2026-08-30
+Last Verified: 2026-08-30 full real-provider regression
+Next Task: Run a controlled FinanceBench ingestion and evaluation with a configured local model.
+
+## Dataset-agnostic retrieval and FinanceBench upgrade — 2026-08-30
+
+Status: IMPLEMENTED and ordinary-regression verified; no FinanceBench generation accuracy is claimed.
+
+- Added a richer `DatasetAdapter` contract, descriptive-versus-security source
+  metadata separation, `FinanceBenchDatasetAdapter`, evidence-page ingestion,
+  optional `pypdf` page extraction, adapter-specific citations, and a stable
+  adapter-driven handoff to the existing protected continual-ingestion path.
+- `TextChunker` now preserves paragraph blocks where source text supplies
+  them, while retaining configurable word windows/overlap and copying source
+  metadata to protected chunks without mixing it with policy/key fields.
+- Added `BM25LexicalIndex`, backed by the already-present `rank_bm25`
+  dependency. It holds tokenized content in the trusted process only, exposes
+  no persistence/restore API, and is removed on protected deletion or document
+  supersession. It is rebuilt by controlled ingestion after a restart.
+- Added generic `RetrievalScope`/`MetadataPredicate`, RRF fusion with dense,
+  lexical, and fused ranks, and a second RRF after existing TenSEAL CKKS
+  refinement. CKKS still receives only DP-attested dense vectors.
+- `ContextReconstructionService` still performs the only authorization and
+  KMA-mediated decryption handoff. `AuthorizationSafeReranker` and
+  `AuthorizationSafeCalculator` reject any input that is not exactly the
+  authorization-approved chunk sequence. The cross-encoder is optional,
+  local-files-only, and has explicit strict/fallback behavior. The calculator
+  service is feature-flagged; no automatic LLM planner is currently enabled.
+- Added FinanceBench global/document-scoped scoring and seven retrieval
+  ablation configurations. Metrics artifacts omit question text, answers,
+  context, tokens, vectors, and secrets.
+- Added `REVISED_ARCHITECTURE.md`, `DATASET_ADAPTERS.md`,
+  `HYBRID_RETRIEVAL.md`, and `FINANCEBENCH_EVALUATION.md`.
+- Verification: targeted new/affected tests **50 passed** before the provider
+  replacement; the real `NyuB/openABE-tools` CP-ABE envelope suite **5 passed
+  in 45.04s**; full regression with that image enabled: **159 passed, 3
+  expected MinIO/Ollama provider opt-in skips**. No plaintext or mock fallback
+  was used. MinIO/Ollama live tests remain opt-in and were not run in this
+  session.
+- FinanceBench local smoke: supplied-evidence-page corpus (`168` documents),
+  global BM25-only retrieval, `N=2`, no embedding model or generator invoked:
+  Recall@10 **0.0**. This is a wiring smoke only, not a benchmark result and
+  not an answer-accuracy measurement.
 
 ## Local protected demo bootstrap — 2026-08-26
 

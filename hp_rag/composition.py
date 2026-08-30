@@ -7,6 +7,7 @@ from hp_rag.config.settings import Settings
 from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepository, MonitoringService, ObservabilityService
 from hp_rag.deletion import DeletionService, FileDeletionOperationRepository
 from hp_rag.continual import ContinualLearningService, FileContinualOperationRepository, FileDocumentVersionRepository
+from hp_rag.datasets import default_dataset_registry
 from hp_rag.domain.models import PrivacyBudget, PrivacyLevel
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
@@ -19,7 +20,8 @@ from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, Protect
 from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, PolicyRepository, RuleBasedPolicyEngine
 from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
-from hp_rag.retrieval import ContextReconstructionService, SecureRetrievalService
+from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
+from hp_rag.reranking import AuthorizationSafeReranker, RerankingConfiguration, SentenceTransformersCrossEncoderReranker
 from hp_rag.vector_index import FaissProtectedVectorIndex
 
 
@@ -47,6 +49,7 @@ class ProtectedRuntime:
     embeddings: EmbeddingService
     privacy: EmbeddingPrivacyService
     index: FaissProtectedVectorIndex
+    lexical_index: BM25LexicalIndex | None
     retrieval: SecureRetrievalService
     context_reconstruction: ContextReconstructionService
     response_privacy: ResponsePrivacyService
@@ -80,7 +83,7 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires HP_RAG_STORAGE_PROVIDER=minio.")
         if settings.he_provider.strip().lower() != "tenseal":
             raise ConfigurationError("Protected runtime requires HP_RAG_HE_PROVIDER=tenseal.")
-        if not all((settings.openabe_root, settings.openabe_authority_directory, settings.minio_bucket, settings.minio_endpoint)):
+        if not all((settings.openabe_image, settings.openabe_authority_directory, settings.minio_bucket, settings.minio_endpoint)):
             raise ConfigurationError("Protected runtime requires OpenABE and MinIO configuration.")
         if not settings.ollama_base_url or not settings.embedding_model or not settings.ollama_model:
             raise ConfigurationError("Protected runtime requires configured Ollama embedding and generation models.")
@@ -92,6 +95,7 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires an injected assigned-policy repository.")
         if not isinstance(ingestion, DocumentIngestionService):
             raise ConfigurationError("Protected runtime requires an injected protected ingestion service.")
+        dataset_adapter = default_dataset_registry().create(settings.dataset_name, settings.dataset_root)
         audit = AuditService(AuditIntegrityService(FileAuditRepository(settings.audit_log_path)), secrets.audit_pseudonymization_key)
         observability = ObservabilityService(audit, MonitoringService())
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
@@ -103,9 +107,8 @@ class ProtectedRuntimeFactory:
             observability,
         )
         abe = OpenABECommandProvider(
-            settings.openabe_root,
+            settings.openabe_image,
             settings.openabe_authority_directory,
-            settings.openabe_distribution,
         )
         storage = EncryptedChunkStorageService(
             kma,
@@ -152,11 +155,25 @@ class ProtectedRuntimeFactory:
         if dimension is None:
             raise ConfigurationError("Protected runtime requires HP_RAG_EMBEDDING_DIMENSION for FAISS and CKKS.")
         index = vector_index or FaissProtectedVectorIndex(dimension, attestor)
+        lexical_index = BM25LexicalIndex() if settings.retrieval_bm25_enabled else None
         retrieval = SecureRetrievalService(
             QueryProtectionService(secrets.query_reference_key),
             index,
             TenSEALCKKSProvider(dimension),
-            observability,
+            observability=observability,
+            lexical_index=lexical_index,
+            configuration=HybridRetrievalConfig(
+                dense_enabled=settings.retrieval_dense_enabled,
+                bm25_enabled=settings.retrieval_bm25_enabled,
+                metadata_filtering_enabled=settings.retrieval_metadata_filtering_enabled,
+                dense_k=settings.retrieval_dense_k,
+                lexical_k=settings.retrieval_lexical_k,
+                fused_k=settings.retrieval_fused_k,
+                fusion_strategy=settings.retrieval_fusion_strategy,
+                dense_weight=settings.retrieval_dense_weight,
+                lexical_weight=settings.retrieval_lexical_weight,
+                rrf_rank_constant=settings.retrieval_rrf_rank_constant,
+            ),
         )
         deletion_operations = FileDeletionOperationRepository(settings.storage_root / "deletion" / "operations.json")
         versions = FileDocumentVersionRepository(settings.storage_root / "continual" / "versions.json")
@@ -179,11 +196,24 @@ class ProtectedRuntimeFactory:
             ),
             observability=observability,
         )
+        reranking = None
+        if settings.reranking_enabled:
+            reranking = AuthorizationSafeReranker(
+                RerankingConfiguration(
+                    enabled=True,
+                    model=settings.reranking_model,
+                    top_k=settings.reranking_top_k,
+                    allow_fallback=settings.reranking_allow_fallback,
+                ),
+                SentenceTransformersCrossEncoderReranker(settings.reranking_model or ""),
+            )
         generation = GenerationService(
             context_reconstruction,
             OllamaLLMProvider(settings.ollama_base_url, settings.ollama_model),
             response_privacy,
             observability,
+            reranker=reranking,
+            citation_metadata_builder=dataset_adapter.build_citation_metadata,
         )
         deletion = DeletionService(
             iam,
@@ -194,13 +224,15 @@ class ProtectedRuntimeFactory:
             kma,
             deletion_operations,
             observability,
+            lexical_index=lexical_index,
         )
         continual_learning = ContinualLearningService(
             iam, ingestion, pep, policies, storage, embeddings, privacy, index, kma,
             versions, continual_operations, deletion_operations, observability,
             secrets.audit_pseudonymization_key,
+            lexical_index=lexical_index,
         )
-        return ProtectedRuntime(iam, policies, pep, storage, embeddings, privacy, index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability)
+        return ProtectedRuntime(iam, policies, pep, storage, embeddings, privacy, index, lexical_index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

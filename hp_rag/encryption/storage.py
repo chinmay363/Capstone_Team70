@@ -8,10 +8,10 @@ import json
 import os
 import secrets
 from abc import ABC, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from threading import RLock
-from typing import Any
+from typing import Any, Mapping
 
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -55,6 +55,8 @@ class ProtectedChunkMetadata:
     encryption_key_id: str
     encryption_key_version: int
     version: int
+    descriptive_metadata: Mapping[str, str] = field(default_factory=dict)
+    source_security_metadata: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_chunk(cls, chunk: DocumentChunk, key_id: str, key_version: int) -> "ProtectedChunkMetadata":
@@ -74,6 +76,8 @@ class ProtectedChunkMetadata:
             encryption_key_id=key_id,
             encryption_key_version=key_version,
             version=chunk.version,
+            descriptive_metadata=dict(chunk.descriptive_metadata),
+            source_security_metadata=dict(chunk.source_security_metadata),
         )
 
     def restore(self, content: str) -> DocumentChunk:
@@ -94,6 +98,8 @@ class ProtectedChunkMetadata:
             encryption_key_id=self.encryption_key_id,
             encryption_key_version=self.encryption_key_version,
             version=self.version,
+            descriptive_metadata=dict(self.descriptive_metadata),
+            source_security_metadata=dict(self.source_security_metadata),
         )
 
 
@@ -250,6 +256,8 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
                 "encryption_key_id": metadata.encryption_key_id,
                 "encryption_key_version": metadata.encryption_key_version,
                 "version": metadata.version,
+                "descriptive_metadata": dict(metadata.descriptive_metadata),
+                "source_security_metadata": dict(metadata.source_security_metadata),
             },
             "nonce": base64.b64encode(record.nonce).decode("ascii"),
             "ciphertext": base64.b64encode(record.ciphertext).decode("ascii"),
@@ -304,6 +312,8 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
             encryption_key_id=data["encryption_key_id"],
             encryption_key_version=int(data["encryption_key_version"]),
             version=int(data["version"]),
+            descriptive_metadata=FileEncryptedChunkRepository._string_mapping(data.get("descriptive_metadata", {})),
+            source_security_metadata=FileEncryptedChunkRepository._string_mapping(data.get("source_security_metadata", {})),
         )
         return EncryptedChunkRecord(
             metadata=metadata,
@@ -317,6 +327,12 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
             abe_policy=value.get("abe_policy"),
             abe_provider=value.get("abe_provider"),
         )
+
+    @staticmethod
+    def _string_mapping(value: object) -> dict[str, str]:
+        if not isinstance(value, dict) or any(not isinstance(key, str) or not isinstance(item, str) for key, item in value.items()):
+            raise ValueError("Protected metadata mappings must contain strings.")
+        return dict(value)
 
 
 class MinioEncryptedChunkRepository(EncryptedChunkRepository):

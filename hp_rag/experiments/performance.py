@@ -188,7 +188,7 @@ def run_protected_performance(
     minio_access_key: str,
     minio_secret_key: str,
     minio_secure: bool,
-    openabe_root: str,
+    openabe_image: str,
     authority_directory: str,
 ) -> PerformanceResult:
     """Run one real protected condition and summarize its component timings."""
@@ -202,7 +202,7 @@ def run_protected_performance(
             generation_model=generation_model, minio_endpoint=minio_endpoint,
             minio_bucket=minio_bucket, minio_access_key=minio_access_key,
             minio_secret_key=minio_secret_key, minio_secure=minio_secure,
-            openabe_root=openabe_root, authority_directory=authority_directory,
+            openabe_image=openabe_image, authority_directory=authority_directory,
             telemetry=telemetry, storage_prefix="phase22",
         )
     except Exception as exc:
@@ -276,7 +276,7 @@ def main() -> int:
         if args.variant == "baseline":
             result = import_historical_baseline(args.baseline_source)
         else:
-            required = ("HP_RAG_OLLAMA_BASE_URL", "HP_RAG_EMBEDDING_MODEL", "HP_RAG_MINIO_ENDPOINT", "HP_RAG_MINIO_BUCKET", "HP_RAG_MINIO_ACCESS_KEY", "HP_RAG_MINIO_SECRET_KEY", "HP_RAG_OPENABE_ROOT")
+            required = ("HP_RAG_OLLAMA_BASE_URL", "HP_RAG_EMBEDDING_MODEL", "HP_RAG_MINIO_ENDPOINT", "HP_RAG_MINIO_BUCKET", "HP_RAG_MINIO_ACCESS_KEY", "HP_RAG_MINIO_SECRET_KEY", "HP_RAG_OPENABE_IMAGE")
             missing = [name for name in required if not os.environ.get(name)]
             if missing or not args.authority_directory:
                 raise ConfigurationError("Protected performance requires provider configuration and --authority-directory.")
@@ -286,7 +286,7 @@ def main() -> int:
                 generation_model=os.environ.get("HP_RAG_OLLAMA_MODEL"), minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"],
                 minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"],
                 minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"},
-                openabe_root=os.environ["HP_RAG_OPENABE_ROOT"], authority_directory=args.authority_directory,
+                openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=args.authority_directory,
             )
     except Exception as exc:
         args.output_dir.mkdir(parents=True, exist_ok=True)
