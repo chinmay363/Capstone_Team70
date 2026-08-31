@@ -1,4 +1,4 @@
-"""Reproducible FinanceBench scoring for globally and document-scoped runs."""
+"""Score artifacts emitted by ``baselines.financebench`` or HP-RAG runs."""
 
 from __future__ import annotations
 
@@ -13,9 +13,8 @@ from statistics import mean, median
 from time import perf_counter
 from typing import Callable, Iterable, Mapping, Sequence
 
-from hp_rag.datasets import FinanceBenchDatasetAdapter, FinanceBenchQuestion
-from hp_rag.domain.models import RetrievalScope
-from hp_rag.exceptions import ConfigurationError
+from baselines.common.models import RetrievalScope
+from baselines.financebench.adapter import FinanceBenchAdapter, FinanceBenchQuestion
 
 
 class FinanceBenchRetrievalMode(str, Enum):
@@ -81,7 +80,7 @@ class FinanceBenchEvaluator:
 
     def evaluate(
         self,
-        adapter: FinanceBenchDatasetAdapter,
+        adapter: FinanceBenchAdapter,
         runner: CaseRunner,
         mode: FinanceBenchRetrievalMode,
         *,
@@ -90,10 +89,10 @@ class FinanceBenchEvaluator:
         questions = tuple(adapter.iter_questions())
         if max_questions is not None:
             if max_questions <= 0:
-                raise ConfigurationError("FinanceBench max_questions must be positive.")
+                raise ValueError("FinanceBench max_questions must be positive.")
             questions = questions[:max_questions]
         if not questions:
-            raise ConfigurationError("FinanceBench evaluation requires at least one question.")
+            raise ValueError("FinanceBench evaluation requires at least one question.")
         records: list[dict[str, float | int | str | bool]] = []
         for question in questions:
             scope = adapter.document_scope_for(question) if mode is FinanceBenchRetrievalMode.DOCUMENT_SCOPED_RETRIEVAL else None
@@ -101,7 +100,7 @@ class FinanceBenchEvaluator:
             result = runner(question, scope)
             elapsed = perf_counter() - started
             if result.question_id != question.question_id:
-                raise ConfigurationError("FinanceBench runner returned a result for the wrong question.")
+                raise ValueError("FinanceBench runner returned a result for the wrong question.")
             ranking = _ranking_metrics(result.retrieved_document_ids, question.source_document_id)
             normalized_exact = _normalized_exact_match(result.answer, question.answer)
             numeric_accuracy = _numeric_accuracy(result.answer, question.answer)
@@ -126,7 +125,7 @@ class FinanceBenchEvaluator:
 
 
 def score_predictions(
-    adapter: FinanceBenchDatasetAdapter,
+    adapter: FinanceBenchAdapter,
     predictions: Mapping[str, Mapping[str, object]],
     mode: FinanceBenchRetrievalMode,
     *,
@@ -137,14 +136,14 @@ def score_predictions(
     def runner(question: FinanceBenchQuestion, _scope: RetrievalScope | None) -> FinanceBenchCaseResult:
         value = predictions.get(question.question_id)
         if not isinstance(value, Mapping):
-            raise ConfigurationError(f"Prediction artifact lacks FinanceBench question '{question.question_id}'.")
+            raise ValueError(f"Prediction artifact lacks FinanceBench question '{question.question_id}'.")
         answer = value.get("answer")
         retrieved = value.get("retrieved_document_ids", ())
         timings = value.get("timings", {})
         if not isinstance(answer, str) or not isinstance(retrieved, list) or any(not isinstance(item, str) for item in retrieved):
-            raise ConfigurationError("Prediction entries require answer text and a document-id list.")
+            raise ValueError("Prediction entries require answer text and a document-id list.")
         if not isinstance(timings, Mapping):
-            raise ConfigurationError("Prediction timings must be an object.")
+            raise ValueError("Prediction timings must be an object.")
         return FinanceBenchCaseResult(
             question.question_id,
             answer,
@@ -220,7 +219,7 @@ def _summary(records: Sequence[Mapping[str, float | int | str | bool]]) -> dict[
 def _duration(timings: Mapping[str, object], key: str) -> float:
     value = timings.get(key, 0.0)
     if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
-        raise ConfigurationError(f"Prediction timing {key} must be a non-negative number.")
+        raise ValueError(f"Prediction timing {key} must be a non-negative number.")
     return float(value)
 
 
@@ -235,11 +234,11 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         predictions = json.loads(args.predictions.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise ConfigurationError("FinanceBench predictions must be a JSON object.") from exc
+        raise ValueError("FinanceBench predictions must be a JSON object.") from exc
     if not isinstance(predictions, dict):
-        raise ConfigurationError("FinanceBench predictions must be a JSON object keyed by question ID.")
+        raise ValueError("FinanceBench predictions must be a JSON object keyed by question ID.")
     result = score_predictions(
-        FinanceBenchDatasetAdapter(args.dataset_path), predictions,
+        FinanceBenchAdapter(args.dataset_path), predictions,
         FinanceBenchRetrievalMode(args.mode), max_questions=args.max_questions,
     )
     args.output.parent.mkdir(parents=True, exist_ok=True)

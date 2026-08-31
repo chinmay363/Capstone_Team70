@@ -10,8 +10,8 @@ from __future__ import annotations
 import json
 import os
 
-from baselines.enron_rag import config
-from baselines.enron_rag.preprocess import clean_email_text
+from baselines.enron import config
+from baselines.enron.preprocess import clean_email_text
 
 
 def _read(path: str):

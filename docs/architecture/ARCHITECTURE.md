@@ -19,18 +19,24 @@ plaintext chunk -> Ollama embedding -> OpenDP -> attested protected embedding
     -> structured audit evidence + separate non-content operational aggregates
 ```
 
-## Baseline experimental control
+## Dataset-agnostic baseline plane
 
-`enron_rag/` is a separately executable, non-private Enron comparison system.
-It loads the Enron QA corpus, creates normalized BGE embeddings in a FAISS
-index (with optional BM25 hybrid retrieval), and sends retrieved email text to
-the configured Ollama generation model. It imports none of the protected
-runtime's IAM, PIP/PDP/PEP, KMA, encryption, ABE, DP, CKKS, PPRG, audit, or
-deletion services. Baseline
-evaluation and result analysis are likewise standalone, with immutable result
-artifacts, a configuration/sample fingerprint, retrieval metrics, answer
-metrics, and latency metrics. This preserves its role as the non-private
-experimental control rather than presenting it as a reduced HP-RAG path.
+`baselines/common/` owns the non-private query → retrieval → generation
+orchestration and rank-fusion helper. `baselines/enron/` supplies only Enron
+parsing/configuration and its historical retriever/generator; `baselines/financebench/`
+supplies only FinanceBench evidence/question adaptation and the runner that
+emits baseline prediction artifacts. `evaluation/enron/` invokes the Enron
+baseline pipeline; `evaluation/financebench/` scores artifacts emitted by the
+FinanceBench baseline runner or by HP-RAG, without importing protected runtime
+components. Neither baseline path uses OpenABE, IAM, PIP/PDP/PEP, KMA, OpenDP,
+CKKS, PPRG, or MinIO. The Enron adapter retains the historical local
+FAISS/BM25 retrieval and Ollama generation configuration. FinanceBench retains
+its evidence-page and question parsing while its runner accepts the same
+plaintext pipeline contracts. Baseline evaluation and result analysis are
+standalone, with immutable result artifacts, a configuration/sample
+fingerprint, retrieval metrics, answer metrics, and latency metrics. This
+preserves the baseline as a non-private experimental control rather than
+presenting it as a reduced HP-RAG path.
 
 ## Ablation experiment isolation
 

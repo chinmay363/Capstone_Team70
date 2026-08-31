@@ -35,8 +35,8 @@ Usage:
 import argparse
 import json
 
-from baselines.enron_rag import config
-from baselines.enron_rag.generator import Judge
+from baselines.enron import config
+from baselines.enron.generator import Judge
 
 
 def judge_results(results_path: str):

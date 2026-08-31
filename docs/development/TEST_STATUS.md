@@ -80,7 +80,7 @@ Windows backend result with the real `NyuB/openABE-tools` container provider ena
   independent retrieval/answer/latency metrics, historical-result read-only
   analysis, overwrite refusal, plaintext generator prompt construction, and
   the absence of HP-RAG imports in baseline modules.
-- `python -m baselines.enron_rag.verify_baseline` verified cached Enron artifacts:
+- `python -m baselines.enron.verify_baseline` verified cached Enron artifacts:
   73,772 documents/indexed vectors, 105,515 dev QA pairs, 89,316 test QA
   pairs, and 333,473 train QA pairs. A real BGE two-document FAISS build and
   real hybrid retrieval smoke passed. Canonical Ollama generation is blocked:

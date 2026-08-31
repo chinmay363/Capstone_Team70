@@ -55,11 +55,11 @@ as a FinanceBench benchmark result.
 
 ## Commands
 
-Inspect the local adapter and available document count without creating any
-index:
+Inspect the non-private FinanceBench baseline adapter and available document
+count without creating an index:
 
 ```powershell
-python -c "from pathlib import Path; from hp_rag.datasets import FinanceBenchDatasetAdapter; a=FinanceBenchDatasetAdapter(Path('data/financebench')); print(sum(1 for _ in a.iter_documents())); print(sum(1 for _ in a.iter_questions()))"
+python -c "from pathlib import Path; from baselines.financebench import FinanceBenchAdapter; a=FinanceBenchAdapter(Path('data/financebench')); print(sum(1 for _ in a.iter_documents())); print(sum(1 for _ in a.iter_questions()))"
 ```
 
 Score a completed baseline or HP-RAG prediction artifact. The prediction JSON
@@ -67,12 +67,15 @@ must map a FinanceBench ID to `answer`, `retrieved_document_ids`, and optional
 non-negative timing fields; it stays outside the emitted metrics artifact.
 
 ```powershell
-python -m hp_rag.experiments.financebench --dataset-path data/financebench --predictions var/financebench/predictions.json --mode global_retrieval --output var/financebench/global_metrics.json --max-questions 25
-python -m hp_rag.experiments.financebench --dataset-path data/financebench --predictions var/financebench/predictions.json --mode document_scoped_retrieval --output var/financebench/document_scoped_metrics.json --max-questions 25
+python -m evaluation.financebench.runner --dataset-path data/financebench --predictions var/financebench/predictions.json --mode global_retrieval --output var/financebench/global_metrics.json --max-questions 25
+python -m evaluation.financebench.runner --dataset-path data/financebench --predictions var/financebench/predictions.json --mode document_scoped_retrieval --output var/financebench/document_scoped_metrics.json --max-questions 25
 ```
 
+To create a baseline prediction artifact, use
+`baselines.financebench.run_questions(...)` with a caller-composed plaintext
+retriever and generator; the evaluation commands above then score that artifact.
 For protected ingestion, explicitly compose the existing real-provider runtime,
-then pass `FinanceBenchDatasetAdapter(Path('data/financebench'), source_mode='evidence')`
+then pass `hp_rag.datasets.FinanceBenchDatasetAdapter(Path('data/financebench'), source_mode='evidence')`
 and `runtime.continual_learning` to `DatasetIngestionRunner().ingest(...)`.
 The caller must provide a valid IAM credential and a user authorized for the
 `financebench` dataset. No evaluation result has been fabricated by this

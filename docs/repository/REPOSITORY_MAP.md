@@ -2,9 +2,9 @@
 
 ## Top-level directories
 
-- `baselines/` contains independently understandable, non-private reference
-  systems. `baselines/enron_rag/` has no HP-RAG security, privacy, policy, or
-  KMA dependency.
+- `baselines/` contains a dataset-neutral plaintext pipeline in `common/`,
+  with isolated `enron/` and `financebench/` adapters/configurations. Neither
+  baseline depends on HP-RAG security, privacy, policy, KMA, or storage.
 - `hp_rag/` is the protected application. Its tree separates core types,
   ingestion, datasets, retrieval, generation, identity, policy, key management,
   security, privacy, audit, lifecycle, orchestration, API, and configuration.

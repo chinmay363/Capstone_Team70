@@ -36,7 +36,9 @@ secrets were found. Existing `.gitignore` rules cover `data/`, `index/`,
 ## Proposed layout
 
 ```text
-baselines/enron_rag/          plaintext Enron reference RAG
+baselines/common/              shared plaintext baseline mechanics
+baselines/enron/               plaintext Enron reference RAG
+baselines/financebench/        FinanceBench plaintext adapter/runner
 evaluation/enron/             baseline evaluation and scoring
 evaluation/financebench/      FinanceBench evaluation runner
 experiments/hp_rag/           ablation and performance experiment harnesses
@@ -70,7 +72,7 @@ add packaging risk without improving the architectural boundary.
 
 | Current path | Proposed path | Reason |
 | --- | --- | --- |
-| `enron_rag/` | `baselines/enron_rag/` | Make the plaintext control explicit. |
+| `enron_rag/` | `baselines/enron/` | Make the plaintext control explicit under an Enron adapter. |
 | `hp_rag/domain/` and `exceptions.py` | `hp_rag/core/` | Collect shared types only. |
 | `hp_rag/interfaces/providers.py` | `hp_rag/core/protocols.py` | Remove the generic interfaces bucket. |
 | `hp_rag/classification/` | `hp_rag/ingestion/classification/` | Classification is performed during ingestion. |
@@ -104,7 +106,7 @@ add packaging risk without improving the architectural boundary.
 All production and test imports will be updated to stable package paths. The
 baseline will become an importable package, removing its current test-only
 `sys.path` insertion. Baseline commands will use `python -m
-baselines.enron_rag...`; evaluation commands will use `python -m evaluation...`.
+baselines.enron...`; evaluation commands will use `python -m evaluation...`.
 `pyproject.toml` will keep root package discovery and expand test discovery only
 as needed for nested tests. No `src/` migration and no `sys.path` workaround
 will be introduced.

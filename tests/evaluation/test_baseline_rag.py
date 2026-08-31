@@ -9,9 +9,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-BASELINE_DIR = Path(__file__).resolve().parents[2] / "baselines" / "enron_rag"
+BASELINE_DIR = Path(__file__).resolve().parents[2] / "baselines" / "enron"
 
-from baselines.enron_rag import data_loader, embed_index, generator
+from baselines.enron import data_loader, embed_index, generator
 from evaluation.enron import analyze_results, metrics as evaluation, runner as evaluate
 
 

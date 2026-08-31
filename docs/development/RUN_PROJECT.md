@@ -122,7 +122,7 @@ OpenABE is built and invoked inside WSL Ubuntu. Run Docker Desktop on Windows fo
 | `hp_rag/` | Protected application, providers, policy, audit, lifecycle, experiments, and API adapter. |
 | `tests/` | Unit, security, integration, provider, lifecycle, API, ablation, and performance tests. |
 | `frontend/` | Next.js 15 / TypeScript user and administrator UI. |
-| `baselines/enron_rag/` | Separate non-private Enron baseline RAG control. |
+| `baselines/enron/` | Separate non-private Enron baseline RAG control. |
 | `data/` | Local dataset input location; not a committed dataset. |
 | `var/` | Local runtime, audit, and append-only experiment results; not committed. |
 | Root Markdown files | Architecture, security, privacy, API, test, experiment, and limitations documentation. |

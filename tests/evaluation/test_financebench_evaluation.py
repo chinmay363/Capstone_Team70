@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 
-from hp_rag.datasets import FinanceBenchDatasetAdapter
+from baselines.financebench import FinanceBenchAdapter
+from baselines.financebench.runner import run_questions
+from baselines.common.pipeline import BaselineRAGPipeline
 from evaluation.financebench import RETRIEVAL_ABLATIONS, FinanceBenchCaseResult, FinanceBenchEvaluator, FinanceBenchRetrievalMode, score_predictions
 
 
@@ -23,7 +26,7 @@ def write_fixture(root: Path) -> None:
 
 def test_global_and_document_scoped_modes_are_evaluated_separately(tmp_path: Path) -> None:
     write_fixture(tmp_path)
-    adapter = FinanceBenchDatasetAdapter(tmp_path)
+    adapter = FinanceBenchAdapter(tmp_path)
     seen_scopes = []
 
     def runner(question, scope):
@@ -43,7 +46,7 @@ def test_global_and_document_scoped_modes_are_evaluated_separately(tmp_path: Pat
 
 def test_prediction_scoring_reports_numeric_and_retrieval_metrics_without_answer_text(tmp_path: Path) -> None:
     write_fixture(tmp_path)
-    adapter = FinanceBenchDatasetAdapter(tmp_path)
+    adapter = FinanceBenchAdapter(tmp_path)
     result = score_predictions(
         adapter,
         {"q1": {"answer": "$100.00", "retrieved_document_ids": ["Example_2023_10K:page:1"], "timings": {"retrieval_seconds": 0.01}}},
@@ -56,3 +59,40 @@ def test_prediction_scoring_reports_numeric_and_retrieval_metrics_without_answer
         "dense_only", "bm25_only", "dense_bm25", "dense_bm25_metadata",
         "dense_bm25_reranker", "optimized_baseline", "full_hp_rag",
     }
+
+
+def test_financebench_baseline_runner_uses_shared_plaintext_pipeline(tmp_path: Path) -> None:
+    write_fixture(tmp_path)
+
+    class Retriever:
+        def retrieve(self, _query, k=None, **options):
+            assert k == 5
+            assert options == {"scope": FinanceBenchAdapter(tmp_path).document_scope_for(next(FinanceBenchAdapter(tmp_path).iter_questions()))}
+            return [{"doc_id": "Example_2023_10K:page:1"}]
+
+    class Generator:
+        def answer(self, _question, _documents): return "$100"
+
+    predictions = run_questions(FinanceBenchAdapter(tmp_path), BaselineRAGPipeline(Retriever(), Generator()), document_scoped=True)
+    assert predictions["q1"]["retrieved_document_ids"] == ["Example_2023_10K:page:1"]
+
+
+def test_financebench_baseline_and_evaluation_do_not_import_hp_rag() -> None:
+    root = Path(__file__).resolve().parents[2]
+    modules = tuple((root / "baselines" / "common").glob("*.py")) + tuple(
+        (root / "baselines" / "financebench").glob("*.py")
+    ) + tuple((root / "evaluation" / "financebench").glob("*.py"))
+    for module in modules:
+        imports = (
+            node for node in ast.walk(ast.parse(module.read_text(encoding="utf-8")))
+            if isinstance(node, (ast.Import, ast.ImportFrom))
+        )
+        assert all(
+            not (
+                isinstance(node, ast.ImportFrom)
+                and node.module is not None
+                and node.module.startswith("hp_rag")
+            )
+            and all(not name.name.startswith("hp_rag") for name in node.names)
+            for node in imports
+        )

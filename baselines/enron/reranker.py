@@ -23,7 +23,7 @@ compare_runs.py.
 
 from sentence_transformers import CrossEncoder
 
-from baselines.enron_rag import config
+from baselines.enron import config
 
 _model = None  # lazy singleton -- loading a CrossEncoder isn't free, and
                 # retriever.py may construct many EnronRetriever instances

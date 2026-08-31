@@ -6,7 +6,7 @@ import argparse
 import json
 import os
 
-from baselines.enron_rag import config
+from baselines.enron import config
 from evaluation.enron.metrics import EvaluationSuite, rank_metrics
 
 

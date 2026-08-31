@@ -20,8 +20,9 @@ import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 
-from baselines.enron_rag import config, reranker
-from baselines.enron_rag.bm25_index import tokenize
+from baselines.enron import config, reranker
+from baselines.enron.bm25_index import tokenize
+from baselines.common.retrieval import reciprocal_rank_fusion
 
 
 class EnronRetriever:
@@ -64,14 +65,10 @@ class EnronRetriever:
         Weights let a backend known to be more reliable on this dataset
         (BM25, per the paper) count for more without discarding the other
         entirely."""
-        scores = {}
-        for rank, idx in enumerate(list_a):
-            scores[idx] = scores.get(idx, 0.0) + \
-                config.DENSE_WEIGHT / (config.RRF_K + rank + 1)
-        for rank, idx in enumerate(list_b):
-            scores[idx] = scores.get(idx, 0.0) + \
-                config.BM25_WEIGHT / (config.RRF_K + rank + 1)
-        return [idx for idx, _ in sorted(scores.items(), key=lambda kv: -kv[1])]
+        return reciprocal_rank_fusion(
+            list_a, list_b, dense_weight=config.DENSE_WEIGHT,
+            lexical_weight=config.BM25_WEIGHT, rank_constant=config.RRF_K,
+        )
 
     def retrieve(self, query: str, k: int = None, user_id: str | None = None,
                  mode: str | None = None) -> list[dict]:

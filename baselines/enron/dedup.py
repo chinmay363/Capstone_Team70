@@ -20,7 +20,7 @@ import re
 
 from datasketch import MinHash, MinHashLSH
 
-from baselines.enron_rag import config
+from baselines.enron import config
 
 NUM_PERM = 128
 LSH_THRESHOLD = 0.7   # Jaccard similarity threshold to consider "same content"

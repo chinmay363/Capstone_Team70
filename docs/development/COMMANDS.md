@@ -20,7 +20,7 @@ python -m pytest -q tests/integration/test_openabe_envelope.py
 ## Baseline Enron
 
 ```powershell
-python -m baselines.enron_rag.verify_baseline
+python -m baselines.enron.verify_baseline
 python -m evaluation.enron.runner --split dev --n 200 --run_name baseline
 ```
 
@@ -36,10 +36,11 @@ python -m experiments.hp_rag.ablations run-real --variant full_hp_rag --sample-s
 
 ## FinanceBench
 
-The FinanceBench evaluator is available as `evaluation.financebench`; prepare
-the normalized evidence/questions with `hp_rag.datasets.FinanceBenchDatasetAdapter`.
-Run the documented baseline or protected composition through the same
-evaluation input format; it does not silently substitute providers.
+The FinanceBench baseline adapter/runner is available as
+`baselines.financebench`, and `evaluation.financebench` scores the prediction
+artifact it emits. `hp_rag.datasets.FinanceBenchDatasetAdapter` remains the
+separate protected-runtime ingestion adapter. Both paths use the same
+evaluation input format; neither silently substitutes providers.
 
 ## External provider integrations
 

@@ -2,7 +2,9 @@
 
 | Old | New | Reason |
 | --- | --- | --- |
-| `enron_rag/` | `baselines/enron_rag/` | Clearly identify the plaintext control. |
+| `baselines/enron_rag/` | `baselines/enron/` | Keep the historical plaintext Enron control under its dataset adapter/configuration. |
+| n/a | `baselines/common/` | Share plaintext pipeline contracts and retrieval helpers without duplicating them per dataset. |
+| n/a | `baselines/financebench/` | Isolate FinanceBench evidence/question adaptation and baseline prediction-artifact emission. |
 | `hp_rag/domain/` | `hp_rag/core/` | Shared protected domain types. |
 | `hp_rag/exceptions.py` | `hp_rag/core/exceptions.py` | Core error taxonomy. |
 | `hp_rag/interfaces/providers.py` | `hp_rag/core/protocols.py` | Shared provider contracts. |

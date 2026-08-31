@@ -15,8 +15,8 @@ import os
 
 import numpy as np
 
-from baselines.enron_rag import config
-from baselines.enron_rag.preprocess import clean_documents
+from baselines.enron import config
+from baselines.enron.preprocess import clean_documents
 
 
 def build_index(documents: list[dict], model=None, faiss_module=None, overwrite: bool = False):
