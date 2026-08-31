@@ -44,7 +44,7 @@ SPLITS = ["train", "dev", "test"]
 # -- so None is reasonable even while iterating. Only drop this to a few
 # thousand if you're on CPU-only and want faster turnaround while debugging.
 # ==========================================================
-MAX_DOCS = None  # set to e.g. 5000 only if embedding is too slow on your hardware
+MAX_DOCS = 500  # subsampled for a faster embedding pass; was None (full 73,772-doc corpus)
 
 # ==========================================================
 # Embedding model

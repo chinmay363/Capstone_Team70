@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from hp_rag.api.service import FrontendApiService
 from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, HPRAGError, ResourceNotFoundError
-
+import traceback
 
 @dataclass(frozen=True, slots=True)
 class ApiRequest:
@@ -45,6 +45,7 @@ class FrontendHttpApplication:
         except ConfigurationError as exc:
             return ApiResponse(400, {"error": str(exc)})
         except HPRAGError:
+            traceback.print_exc()
             return ApiResponse(503, {"error": "The protected service is currently unavailable."})
         except Exception:
             return ApiResponse(500, {"error": "The request could not be completed safely."})

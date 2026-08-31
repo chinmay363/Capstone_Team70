@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import replace
+from threading import RLock
 from typing import Iterable
 
 from hp_rag.domain.models import AuditEvent
@@ -21,15 +22,17 @@ class AuditIntegrityService:
 
     def __init__(self, repository: AuditRepository) -> None:
         self._repository = repository
+        self._lock = RLock()
 
     def append_event(self, event: AuditEvent) -> AuditEvent:
-        events = tuple(self._repository.iter_events())
-        if events and not self.verify_events(events):
-            raise AuditIntegrityError("Audit hash-chain verification failed before append.")
-        previous_hash = events[-1].event_hash if events else None
-        canonical = replace(event, previous_hash=previous_hash, event_hash=None)
-        hashed = replace(canonical, event_hash=self.calculate_event_hash(canonical))
-        return self._repository.append(hashed)
+        with self._lock:
+            events = tuple(self._repository.iter_events())
+            if events and not self.verify_events(events):
+                raise AuditIntegrityError("Audit hash-chain verification failed before append.")
+            previous_hash = events[-1].event_hash if events else None
+            canonical = replace(event, previous_hash=previous_hash, event_hash=None)
+            hashed = replace(canonical, event_hash=self.calculate_event_hash(canonical))
+            return self._repository.append(hashed)
 
     @staticmethod
     def calculate_event_hash(event: AuditEvent) -> str:
