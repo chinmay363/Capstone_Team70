@@ -8,8 +8,8 @@ from baselines.enron.retriever import EnronRetriever
 
 
 class RAGPipeline(BaselineRAGPipeline):
-    def __init__(self):
-        super().__init__(EnronRetriever(), Generator())
+    def __init__(self, *, embedding_provider=None):
+        super().__init__(EnronRetriever(embedding_provider=embedding_provider), Generator())
 
     def run(self, question: str, user_id: str | None = None,
             k: int = None, mode: str = None) -> dict:

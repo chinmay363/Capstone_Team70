@@ -55,7 +55,7 @@ def _metric_values(result):
 def test_phase21_catalog_is_immutable_and_defines_required_layer_chain() -> None:
     configurations = AblationCatalog.configurations()
     assert [configuration.variant_id for configuration in configurations] == [
-        "baseline", "baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag",
+        "baseline", "baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "baseline_abe_dp_he_pprg", "full_hp_rag",
     ]
     assert configurations[0].enabled_layers == ()
     assert configurations[1].enabled_layers == ("abe_encrypted_storage",)

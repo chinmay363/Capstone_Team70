@@ -114,6 +114,37 @@ def load_enron_workload(data_dir: Path, sample_size: int, seed: int, max_words: 
     return tuple(selected)
 
 
+def workload_question_id(qa: dict[str, object]) -> str:
+    """Stable non-content identifier shared with the stagewise evaluator."""
+    canonical = "\t".join(str(qa[key]) for key in ("gold_doc_id", "user_id", "question", "answer"))
+    return "enron-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:24]
+
+
+def load_enron_workload_for_question_ids(data_dir: Path, question_ids: Sequence[str], max_words: int = 160) -> tuple[WorkloadItem, ...]:
+    """Build the existing bounded protected workload from a stage manifest.
+
+    The manifest contains identifiers only; question and source content remain
+    in the existing local data artifacts and are never persisted by the result
+    recorder.  This is experiment-only and does not alter runtime ingestion.
+    """
+    if not question_ids or max_words < 1:
+        raise ConfigurationError("A non-empty stagewise manifest and positive max_words are required.")
+    documents = {item["doc_id"]: item for item in json.loads((data_dir / "dev_documents.json").read_text(encoding="utf-8"))}
+    records = json.loads((data_dir / "dev_qa.json").read_text(encoding="utf-8"))
+    by_id = {workload_question_id(item): item for item in records}
+    selected: list[WorkloadItem] = []
+    for question_id in question_ids:
+        qa = by_id.get(question_id)
+        if qa is None: raise ConfigurationError("Stagewise manifest references an unavailable Enron question.")
+        source = documents.get(qa["gold_doc_id"])
+        if source is None: raise ConfigurationError("Stagewise manifest references an unavailable Enron document.")
+        words = source["text"].split()[:max_words]
+        if not words: raise ConfigurationError("Stagewise manifest references an empty Enron document.")
+        opaque_id = hashlib.sha256(str(qa["gold_doc_id"]).encode("utf-8")).hexdigest()[:24]
+        selected.append(WorkloadItem(Document("enron", f"phase21-{opaque_id}", f"enron:{opaque_id}", " ".join(words)), str(qa["question"]), str(qa["answer"])))
+    return tuple(selected)
+
+
 def _ingestion() -> DocumentIngestionService:
     classifier = ChunkClassificationService(
         PIIDetectionAggregator((RegexPIIDetector(), EntityPIIDetector()), 0.8),
@@ -141,12 +172,12 @@ def _ranking(gold: str, candidates: Sequence[str], top_k: int) -> tuple[float, f
     return 1.0, 1.0 / top_k, 1.0 / rank, 1.0 / np.log2(rank + 1)
 
 
-def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_image: str, authority_directory: str, top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21") -> AblationResult:
-    """Execute one real-provider condition on a bounded in-memory Enron slice."""
-    if variant_id not in {"baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"}:
+def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_image: str, authority_directory: str, top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21", dataset: str = "enron", dataset_version: str = "enron_qa_0922") -> AblationResult:
+    """Execute one real-provider condition on a bounded dataset workload."""
+    if variant_id not in {"baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "baseline_abe_dp_he_pprg", "full_hp_rag"}:
         raise ConfigurationError("The real workload supports protected Phase 21 variants only.")
-    if variant_id == "full_hp_rag" and not generation_model:
-        raise ConfigurationError("full_hp_rag requires an explicitly configured Ollama generation model.")
+    if variant_id in {"baseline_abe_dp_he_pprg", "full_hp_rag"} and not generation_model:
+        raise ConfigurationError("PPRG/full protected variants require an explicitly configured Ollama generation model.")
     from minio import Minio
     if not storage_prefix or "/" in storage_prefix.strip("/"):
         raise ConfigurationError("Experiment storage prefix must be one non-empty path segment.")
@@ -154,7 +185,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     client = Minio(minio_endpoint, access_key=minio_access_key, secret_key=minio_secret_key, secure=minio_secure)
     if not client.bucket_exists(minio_bucket):
         client.make_bucket(minio_bucket)
-    user = User("phase21-researcher", Role("researcher"), "research", ClearanceLevel.L4, frozenset({"enron"}), "research", "active")
+    user = User("phase21-researcher", Role("researcher"), "research", ClearanceLevel.L4, frozenset({dataset}), "research", "active")
     grants = AuthorizationGrantIssuer(secrets.token_bytes(32))
     pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants)
     policies = InMemoryPolicyRepository()
@@ -180,7 +211,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         storage = EncryptedChunkStorageService(kma, repository, provider, CPABEPolicyTranslator(), protected_mode=True)
         for chunk in chunks:
             policy = policies.get(chunk.access_policy_id or "")
-            grant = pep.authorize(user, chunk, {"dataset": "enron", "purpose": "research"}, policy)
+            grant = pep.authorize(user, chunk, {"dataset": dataset, "purpose": "research"}, policy)
             if telemetry is not None:
                 telemetry.current_stage = "encryption_and_minio_store"
             encryption_started = time.perf_counter()
@@ -197,15 +228,15 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         started_embedding = time.perf_counter(); embedded = embedding_service.embed_chunks(chunks); embedding_s = time.perf_counter() - started_embedding
         if telemetry is not None:
             telemetry.record_timing("embedding_generation", embedding_s)
-        use_dp = variant_id in {"baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"}
-        use_he = variant_id in {"baseline_abe_dp_he", "full_hp_rag"}
+        use_dp = variant_id in {"baseline_abe_dp", "baseline_abe_dp_he", "baseline_abe_dp_he_pprg", "full_hp_rag"}
+        use_he = variant_id in {"baseline_abe_dp_he", "baseline_abe_dp_he_pprg", "full_hp_rag"}
         privacy_budget = None
         protected_index = None
         raw_index = None
         raw_ids: list[str] = []
         if use_dp:
             configuration = EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0)
-            privacy_budget = PrivacyBudgetManager((PrivacyBudget("embedding:enron", "embedding", 10.0, delta_limit=0.0),))
+            privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", 10.0, delta_limit=0.0),))
             privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(embedded.embeddings[0].metadata.dimension, privacy._attestor)  # trusted attestor belongs to the same privacy boundary
             for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
@@ -242,21 +273,21 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         credential = iam.issue_token(user.user_id).access_token
         secure_retrieval = SecureRetrievalService(QueryProtectionService(secrets.token_bytes(32)), protected_index, he) if use_he and protected_index and he else None
         context = ContextReconstructionService(iam, secure_retrieval, pep, storage, policies) if secure_retrieval else None
-        output_budget = PrivacyBudgetManager((PrivacyBudget("output:enron", "output", 10.0, delta_limit=0.0),))
+        output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", 10.0, delta_limit=0.0),))
         response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, OutputPrivacyConfiguration(1.0, 3, 4000))
         timed_response_privacy = _TimedResponsePrivacy(response_privacy, telemetry) if telemetry is not None else response_privacy
         generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model or ""), timed_response_privacy) if context and generation_model else None
         for position, item in enumerate(workload):
             if telemetry is not None:
                 telemetry.current_stage = "query_embedding"
-            query_started = time.perf_counter(); query_embedding_started = time.perf_counter(); vector = embedding_service.embed_query("enron", f"phase21-{position}", item.question)
+            query_started = time.perf_counter(); query_embedding_started = time.perf_counter(); vector = embedding_service.embed_query(dataset, f"phase21-{position}", item.question)
             if telemetry is not None:
                 telemetry.record_timing("query_embedding", time.perf_counter() - query_embedding_started)
             retrieval_started = time.perf_counter(); he_s: float | None = 0.0
-            if variant_id == "full_hp_rag":
+            if variant_id in {"baseline_abe_dp_he_pprg", "full_hp_rag"}:
                 if telemetry is not None:
                     telemetry.current_stage = "protected_faiss_retrieval"
-                request = RetrievalRequest(f"phase21-{position}", user, item.question, "enron", "research", top_k)
+                request = RetrievalRequest(f"phase21-{position}", user, item.question, dataset, "research", top_k)
                 protected = secure_retrieval.retrieve(request, vector)
                 retrieval_s = time.perf_counter() - retrieval_started
                 if telemetry is not None:
@@ -292,7 +323,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                     telemetry.current_stage = "faiss_retrieval"
                 query = np.asarray([vector], dtype="float32"); faiss.normalize_L2(query); _, rows = raw_index.search(query, top_k)
                 candidate_ids = [raw_ids[row] for row in rows[0] if row >= 0]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = 0.0
-            if variant_id != "full_hp_rag":
+            if variant_id not in {"baseline_abe_dp_he_pprg", "full_hp_rag"}:
                 retrieval_s = time.perf_counter() - retrieval_started
                 if telemetry is not None:
                     telemetry.record_timing("faiss_retrieval", retrieval_s)
@@ -307,11 +338,11 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             repository.delete(record.metadata.chunk_id); kma.revoke_key(record.metadata.encryption_key_id, "phase21_cleanup"); kma.destroy_key(record.metadata.encryption_key_id, "phase21_cleanup")
     measured = records[len(chunks):]
     avg = lambda name: sum(float(item[name]) for item in measured) / len(measured)
-    metrics = [AblationMetric("retrieval_recall_at_k", avg("retrieval_recall_at_k"), "ratio"), AblationMetric("retrieval_precision_at_k", avg("retrieval_precision_at_k"), "ratio"), AblationMetric("retrieval_mrr", avg("retrieval_mrr"), "ratio"), AblationMetric("retrieval_ndcg_at_k", avg("retrieval_ndcg_at_k"), "ratio"), AblationMetric("retrieval_latency", avg("latency_retrieval_s"), "seconds"), AblationMetric("embedding_latency", embedding_s, "seconds"), AblationMetric("storage_bytes", encrypted_bytes, "bytes")]
-    if use_dp and privacy_budget and variant_id != "full_hp_rag": metrics.append(AblationMetric("privacy_budget_consumption", privacy_budget.available("embedding:enron").epsilon_consumed, "epsilon"))
-    if use_he and variant_id != "full_hp_rag": metrics.append(AblationMetric("he_latency", avg("latency_he_s"), "seconds"))
-    if variant_id == "full_hp_rag": metrics += [AblationMetric("answer_exact_match", avg("answer_exact_match"), "ratio"), AblationMetric("answer_token_f1", avg("answer_token_f1"), "ratio"), AblationMetric("generation_latency", avg("latency_generation_s"), "seconds"), AblationMetric("context_reconstruction_latency", avg("latency_reconstruction_s"), "seconds"), AblationMetric("end_to_end_latency", avg("latency_end_to_end_s"), "seconds"), AblationMetric("privacy_budget_consumption", privacy_budget.available("embedding:enron").epsilon_consumed + output_budget.available("output:enron").epsilon_consumed, "epsilon")]
-    return build_recorded_result(variant_id, f"phase21_{variant_id}_{uuid4().hex[:10]}", "enron", "enron_qa_0922", len(workload), metrics, tuple(records[len(chunks):]), notes="Bounded real-provider Enron ablation; plaintext and secrets were not persisted in the result artifact.")
+    metrics = [AblationMetric("retrieval_recall_at_k", avg("retrieval_recall_at_k"), "ratio"), AblationMetric("retrieval_precision_at_k", avg("retrieval_precision_at_k"), "ratio"), AblationMetric("retrieval_mrr", avg("retrieval_mrr"), "ratio"), AblationMetric("retrieval_ndcg_at_k", avg("retrieval_ndcg_at_k"), "ratio"), AblationMetric("retrieval_latency", avg("latency_retrieval_s"), "seconds"), AblationMetric("embedding_latency", embedding_s, "seconds"), AblationMetric("embedding_dimension", embedded.embeddings[0].metadata.dimension, "dimensions"), AblationMetric("storage_bytes", encrypted_bytes, "bytes")]
+    if use_dp and privacy_budget and variant_id not in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics.append(AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed, "epsilon"))
+    if use_he and variant_id not in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics.append(AblationMetric("he_latency", avg("latency_he_s"), "seconds"))
+    if variant_id in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics += [AblationMetric("answer_exact_match", avg("answer_exact_match"), "ratio"), AblationMetric("answer_token_f1", avg("answer_token_f1"), "ratio"), AblationMetric("generation_latency", avg("latency_generation_s"), "seconds"), AblationMetric("context_reconstruction_latency", avg("latency_reconstruction_s"), "seconds"), AblationMetric("end_to_end_latency", avg("latency_end_to_end_s"), "seconds"), AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed + output_budget.available(f"output:{dataset}").epsilon_consumed, "epsilon")]
+    return build_recorded_result(variant_id, f"phase21_{variant_id}_{uuid4().hex[:10]}", dataset, dataset_version, len(workload), metrics, tuple(records[len(chunks):]), notes="Bounded real-provider workload; plaintext and secrets were not persisted in the result artifact.")
 
 
 def main() -> int:

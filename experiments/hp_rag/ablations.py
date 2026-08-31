@@ -182,6 +182,16 @@ class AblationCatalog:
             "authorization/PPRG replacement for the protected runtime.",
         ),
         AblationConfiguration(
+            "baseline_abe_dp_he_pprg",
+            "Baseline + ABE + DP + HE + PPRG",
+            "Experiment adapter only; audit services are not composed for this isolated PPRG boundary.",
+            True,
+            ("abe_encrypted_storage", "embedding_differential_privacy", "ckks_candidate_refinement", "iam_pip_pdp_pep_authorization", "authorization_bound_context_reconstruction", "query_minimization", "pprg_output_privacy"),
+            tuple(layer for layer in _LAYER_NAMES if layer not in {"abe_encrypted_storage", "embedding_differential_privacy", "ckks_candidate_refinement", "iam_pip_pdp_pep_authorization", "authorization_bound_context_reconstruction", "query_minimization", "pprg_output_privacy"}),
+            ("existing protected retrieval services", "TenSEALCKKSProvider", "GenerationService + ResponsePrivacyService"),
+            "Isolates authorized generation and PPRG latency/behavior. It does not claim audit or lifecycle are disabled from production; they are absent only from this experiment composition.",
+        ),
+        AblationConfiguration(
             "full_hp_rag",
             "Full HP-RAG",
             "Normal ProtectedRuntimeFactory composition observed externally by an experiment adapter.",
@@ -208,7 +218,8 @@ class AblationCatalog:
         "abe_cost": ("baseline", "baseline_abe"),
         "embedding_dp_cost": ("baseline_abe", "baseline_abe_dp"),
         "ckks_cost": ("baseline_abe_dp", "baseline_abe_dp_he"),
-        "authorization_context_output_cost": ("baseline_abe_dp_he", "full_hp_rag"),
+        "pprg_cost": ("baseline_abe_dp_he", "baseline_abe_dp_he_pprg"),
+        "authorization_context_output_cost": ("baseline_abe_dp_he_pprg", "full_hp_rag"),
         "end_to_end_control_vs_protected": ("baseline", "full_hp_rag"),
     }
 

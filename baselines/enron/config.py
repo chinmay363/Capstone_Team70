@@ -51,7 +51,10 @@ MAX_DOCS = None  # set to e.g. 5000 only if embedding is too slow on your hardwa
 # IMPORTANT: build-time and query-time model MUST match, and both must
 # use the same normalization. This was the bug in the DocILE script.
 # ==========================================================
-EMBEDDING_MODEL = "BAAI/bge-base-en-v1.5"
+EMBEDDING_PROVIDER = os.environ.get("ENRON_BASELINE_EMBEDDING_PROVIDER", "local_huggingface")
+EMBEDDING_MODEL = os.environ.get("ENRON_BASELINE_EMBEDDING_MODEL", "BAAI/bge-base-en-v1.5")
+OLLAMA_BASE_URL = os.environ.get("ENRON_BASELINE_OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+EMBEDDING_TIMEOUT_SECONDS = float(os.environ.get("ENRON_BASELINE_EMBEDDING_TIMEOUT", "120"))
 EMBED_NORMALIZE = True
 # BGE models expect an instruction prefix on the QUERY side only (asymmetric
 # retrieval). Do NOT prefix the documents.

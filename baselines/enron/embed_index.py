@@ -16,10 +16,12 @@ import os
 import numpy as np
 
 from baselines.enron import config
+from baselines.common.embeddings import EmbeddingProvider, create_embedding_provider
 from baselines.enron.preprocess import clean_documents
 
 
-def build_index(documents: list[dict], model=None, faiss_module=None, overwrite: bool = False):
+def build_index(documents: list[dict], model=None, embedding_provider: EmbeddingProvider | None = None,
+                faiss_module=None, overwrite: bool = False):
     outputs = (config.FAISS_INDEX_PATH, config.EMBEDDINGS_PATH, config.METADATA_PATH, config.INDEX_MANIFEST_PATH)
     existing = [path for path in outputs if os.path.exists(path)]
     if existing and not overwrite:
@@ -35,20 +37,28 @@ def build_index(documents: list[dict], model=None, faiss_module=None, overwrite:
 
     if faiss_module is None:
         import faiss as faiss_module
-    if model is None:
-        from sentence_transformers import SentenceTransformer
-        model = SentenceTransformer(config.EMBEDDING_MODEL)
+    if embedding_provider is None:
+        if model is not None:
+            class _LegacySentenceTransformerProvider:
+                provider_name = "local_huggingface"
+                model_name = config.EMBEDDING_MODEL
+                def embed_documents(self, texts):
+                    return model.encode(texts, batch_size=32, show_progress_bar=True,
+                                        normalize_embeddings=config.EMBED_NORMALIZE)
+            embedding_provider = _LegacySentenceTransformerProvider()
+        else:
+            embedding_provider = create_embedding_provider(
+                config.EMBEDDING_PROVIDER, config.EMBEDDING_MODEL,
+                ollama_base_url=config.OLLAMA_BASE_URL,
+                timeout_seconds=config.EMBEDDING_TIMEOUT_SECONDS,
+                normalize=config.EMBED_NORMALIZE,
+            )
 
-    print(f"Loading embedding model: {config.EMBEDDING_MODEL}")
+    print(f"Loading embedding provider/model: {embedding_provider.provider_name}/{embedding_provider.model_name}")
 
     texts = [d["text"] for d in documents]
     print(f"Embedding {len(texts)} documents...")
-    embeddings = model.encode(
-        texts,
-        batch_size=32,
-        show_progress_bar=True,
-        normalize_embeddings=config.EMBED_NORMALIZE,  # required for IndexFlatIP
-    )
+    embeddings = embedding_provider.embed_documents(texts)
     embeddings = np.asarray(embeddings, dtype="float32")
 
     dim = embeddings.shape[1]
@@ -77,7 +87,8 @@ def build_index(documents: list[dict], model=None, faiss_module=None, overwrite:
             "dataset_version": config.DATASET_VERSION,
             "documents": len(metadata),
             "embedding_dimension": dim,
-            "embedding_model": config.EMBEDDING_MODEL,
+            "embedding_provider": embedding_provider.provider_name,
+            "embedding_model": embedding_provider.model_name,
             "normalize_embeddings": config.EMBED_NORMALIZE,
             "max_docs": config.MAX_DOCS,
         }, f, indent=2, sort_keys=True)
@@ -91,6 +102,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Build the reproducible Enron baseline embedding index.")
     parser.add_argument("--overwrite", action="store_true",
                         help="Replace existing index artifacts only after preserving prior files.")
+    parser.add_argument("--embedding-provider", choices=("local_huggingface", "ollama"))
+    parser.add_argument("--embedding-model")
+    parser.add_argument("--ollama-base-url")
     args = parser.parse_args()
     train_docs_path = os.path.join(config.DATA_DIR, "train_documents.json")
     if not os.path.exists(train_docs_path):
@@ -101,4 +115,10 @@ if __name__ == "__main__":
     with open(train_docs_path, "r", encoding="utf-8") as f:
         documents = json.load(f)
 
+    if args.embedding_provider:
+        config.EMBEDDING_PROVIDER = args.embedding_provider
+    if args.embedding_model:
+        config.EMBEDDING_MODEL = args.embedding_model
+    if args.ollama_base_url:
+        config.OLLAMA_BASE_URL = args.ollama_base_url
     build_index(documents, overwrite=args.overwrite)

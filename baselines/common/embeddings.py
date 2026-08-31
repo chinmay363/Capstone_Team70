@@ -46,3 +46,25 @@ class OllamaEmbeddingProvider:
         result = np.asarray(vectors, dtype="float32")
         if result.ndim != 2 or result.shape[1] == 0 or not np.isfinite(result).all(): raise RuntimeError("Ollama returned invalid embedding vectors.")
         return result
+
+
+def create_embedding_provider(
+    provider: str,
+    model_name: str,
+    *,
+    ollama_base_url: str = "http://127.0.0.1:11434",
+    timeout_seconds: float = 120.0,
+    batch_size: int = 16,
+    normalize: bool = True,
+) -> EmbeddingProvider:
+    """Create a baseline embedding provider without a hidden provider fallback.
+
+    In particular, selecting ``ollama`` never imports sentence-transformers.
+    This is important for controlled stagewise comparisons: an unavailable
+    Ollama model must be reported as unavailable, not replaced with BGE.
+    """
+    if provider == "ollama":
+        return OllamaEmbeddingProvider(model_name, ollama_base_url, timeout_seconds, batch_size)
+    if provider == "local_huggingface":
+        return LocalHuggingFaceEmbeddingProvider(model_name, normalize)
+    raise ValueError("Embedding provider must be 'ollama' or 'local_huggingface'.")

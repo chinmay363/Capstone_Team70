@@ -1,0 +1,235 @@
+"""Run one safe, immutable stagewise evaluation condition.
+
+Protected conditions are deliberately blocked unless an explicit experiment
+adapter has proved that it can consume the recorded manifest.  This prevents a
+stage command from silently disabling production controls or comparing a
+different workload to E0.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any, Mapping, Sequence
+
+from baselines.financebench.config import FinanceBenchBaselineConfig
+from baselines.financebench.pipeline import FinanceBenchBaselinePipeline
+from baselines.financebench.runner import prediction_artifact, run_questions
+from baselines.common.embeddings import create_embedding_provider
+from evaluation.enron import runner as enron_runner
+from evaluation.financebench.runner import FinanceBenchRetrievalMode, score_predictions
+from evaluation.stagewise.manifests import EvaluationManifest, build_enron_manifest, build_financebench_manifest, write_manifest
+from evaluation.stagewise.reporting import write_fairness_report, write_reports
+from evaluation.stagewise.stages import Stage, definition_for
+
+
+_METRIC_UNITS = {
+    "answer_threshold_accuracy": "ratio", "answer_token_f1": "ratio", "answer_exact_match": "ratio",
+    "answer_accuracy": "ratio", "normalized_exact_match": "ratio", "token_f1": "ratio", "numeric_answer_accuracy": "ratio",
+    "retrieval_recall_at_k": "ratio", "retrieval_precision_at_k": "ratio", "retrieval_mrr": "ratio", "retrieval_ndcg_at_k": "ratio",
+    "recall_at_1": "ratio", "recall_at_3": "ratio", "recall_at_5": "ratio", "recall_at_10": "ratio", "mrr": "ratio", "ndcg_at_10": "ratio", "evidence_retrieval_success": "ratio",
+    "authorized_decryption_success_rate": "ratio", "unauthorized_denial_rate": "ratio", "unauthorized_plaintext_exposure_rate": "ratio", "policy_decision_correctness": "ratio", "abe_encryption_latency_seconds": "seconds", "authorized_abe_decryption_latency_seconds": "seconds", "encrypted_storage_expansion_ratio": "ratio",
+    "dp_epsilon": "epsilon", "dp_delta": "delta", "dp_privacy_budget_consumed": "epsilon", "dp_privacy_budget_remaining": "epsilon", "dp_budget_exhaustion_denial_correctness": "ratio", "dp_transformation_latency_seconds": "seconds", "dp_top_k_overlap": "ratio", "embedding_cosine_similarity": "ratio",
+    "ckks_score_mae": "score", "ckks_score_max_error": "score", "ckks_top_k_agreement": "ratio", "ckks_ranking_correlation": "ratio", "plaintext_refinement_latency_seconds": "seconds", "ckks_refinement_latency_seconds": "seconds", "ckks_latency_overhead_seconds": "seconds", "ckks_latency_ratio": "ratio",
+    "legitimate_answer_retention_rate": "ratio", "sensitive_information_leakage_rate": "ratio", "adversarial_extraction_success_rate": "ratio", "blocked_unsafe_response_rate": "ratio", "pprg_false_positive_block_rate": "ratio", "pprg_latency_overhead_seconds": "seconds",
+    "audit_event_coverage": "ratio", "audit_chain_verification_success": "ratio", "tamper_detection_rate": "ratio", "audit_logging_latency_overhead_seconds": "seconds", "privacy_budget_events_captured": "ratio",
+    "post_deletion_retrieval_rate": "ratio", "post_deletion_decryption_success_rate": "ratio", "stale_index_reference_rate": "ratio", "deletion_latency_seconds": "seconds",
+    "retrieval_latency_seconds": "seconds", "generation_latency_seconds": "seconds", "end_to_end_latency_seconds": "seconds", "latency_end_to_end_mean_s": "seconds", "latency_end_to_end_p95_s": "seconds", "latency_p95_seconds": "seconds", "process_cpu_time": "seconds",
+}
+
+_PROTECTED = frozenset(name for name in _METRIC_UNITS if name.startswith(("authorized_", "unauthorized_", "policy_", "abe_", "encrypted_", "dp_", "embedding_cosine", "ckks_", "plaintext_refinement", "legitimate_", "sensitive_", "adversarial_", "blocked_", "pprg_", "audit_", "tamper_", "privacy_budget_events", "post_deletion", "stale_", "deletion_")))
+
+
+def _metric(value: float | int | None, unit: str, status: str, notes: str | None = None) -> dict[str, Any]:
+    if status == "AVAILABLE" and value is None: raise ValueError("Available metrics require an observed value.")
+    if status != "AVAILABLE": value = None
+    return {"value": value, "unit": unit, "status": status, "notes": notes}
+
+
+def _reserved_metrics(stage: Stage, *, status: str, reason: str) -> dict[str, dict[str, Any]]:
+    definition = definition_for(stage)
+    values = {}
+    for name, unit in _METRIC_UNITS.items():
+        active = name not in _PROTECTED or any(definition.components.values())
+        values[name] = _metric(None, unit, status if active else "NOT_APPLICABLE", reason if active else "This plaintext condition does not activate the corresponding protected module.")
+    return values
+
+
+def _artifact_path(root: Path, dataset: str, stage: Stage) -> Path:
+    return root / dataset / f"{stage.value}.json"
+
+
+def _write_artifact(path: Path, payload: Mapping[str, Any]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    encoded = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True)
+    if path.exists():
+        existing = json.loads(path.read_text(encoding="utf-8"))
+        if existing.get("dataset") != payload.get("dataset") or existing.get("stage") != payload.get("stage") or existing.get("manifest", {}).get("manifest_sha256") != payload.get("manifest", {}).get("manifest_sha256"):
+            raise FileExistsError(f"Refusing to overwrite a different stage result: {path}")
+        return path
+    path.write_text(encoded, encoding="utf-8")
+    return path
+
+
+def _base_artifact(dataset: str, stage: Stage, manifest: EvaluationManifest, metrics: dict[str, dict[str, Any]], *, run_status: str, reason: str | None, rag_configuration: dict[str, Any], source_artifacts: list[str], failures: dict[str, Any]) -> dict[str, Any]:
+    definition = definition_for(stage)
+    return {
+        "schema_version": 1,
+        "dataset": dataset,
+        "stage": stage.value,
+        "stage_title": definition.title,
+        "sample_size": len(manifest.question_ids),
+        "manifest": {"question_ids": list(manifest.question_ids), "manifest_sha256": manifest.manifest_sha256, "source_strategy": manifest.source_strategy, "source_sha256": manifest.source_sha256, "seed": manifest.seed, "split": manifest.split},
+        "components": definition.components,
+        "experiment_only": definition.experiment_only,
+        "provider_requirements": list(definition.provider_requirements),
+        "rag_configuration": rag_configuration,
+        "metrics": metrics,
+        "failures": failures,
+        "run_status": run_status,
+        "reason": reason,
+        "source_artifacts": source_artifacts,
+        "created_at_utc": datetime.now(timezone.utc).isoformat(),
+        "software": {"python_package": "hp-rag", "stagewise_schema": 1},
+    }
+
+
+def _enron_paths(index_dir: Path) -> dict[str, str]:
+    return {
+        "INDEX_DIR": str(index_dir), "FAISS_INDEX_PATH": str(index_dir / "enron_faiss.bin"),
+        "METADATA_PATH": str(index_dir / "enron_metadata.json"), "EMBEDDINGS_PATH": str(index_dir / "enron_embeddings.npy"),
+        "INDEX_MANIFEST_PATH": str(index_dir / "enron_index_manifest.json"), "BM25_INDEX_PATH": str(index_dir / "enron_bm25.pkl"),
+        "CONTENT_CLUSTERS_PATH": str(index_dir / "content_clusters.json"),
+    }
+
+
+def _run_enron_e0(manifest: EvaluationManifest, output_root: Path, generation_model: str, embedding_provider: str,
+                  embedding_model: str, ollama_base_url: str, index_dir: Path | None) -> tuple[dict[str, Any], list[str]]:
+    from baselines.enron import config as enron_config
+    configured = {name: getattr(enron_config, name) for name in ("LLM_MODEL", "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "OLLAMA_BASE_URL", "RESULTS_DIR", "INDEX_DIR", "FAISS_INDEX_PATH", "METADATA_PATH", "EMBEDDINGS_PATH", "INDEX_MANIFEST_PATH", "BM25_INDEX_PATH", "CONTENT_CLUSTERS_PATH")}
+    run_name = f"stagewise_enron_e0_n{len(manifest.question_ids)}_seed{manifest.seed}"
+    selected_index = index_dir or Path("index") / "stagewise_enron" / embedding_provider / hashlib.sha256(embedding_model.encode()).hexdigest()[:12]
+    try:
+        enron_config.LLM_MODEL = generation_model
+        enron_config.EMBEDDING_PROVIDER = embedding_provider; enron_config.EMBEDDING_MODEL = embedding_model; enron_config.OLLAMA_BASE_URL = ollama_base_url
+        enron_config.RESULTS_DIR = str(output_root / "enron" / "baseline_results"); Path(enron_config.RESULTS_DIR).mkdir(parents=True, exist_ok=True)
+        for name, value in _enron_paths(selected_index).items(): setattr(enron_config, name, value)
+        enron_runner.run_eval("dev", len(manifest.question_ids), run_name, "multi_user", seed=manifest.seed or 42)
+    except FileExistsError:
+        source = Path(enron_config.RESULTS_DIR) / f"{run_name}.json"
+        if not source.is_file(): raise
+    finally:
+        if 'source' not in locals(): source = Path(enron_config.RESULTS_DIR) / f"{run_name}.json"
+        index_manifest = Path(enron_config.INDEX_MANIFEST_PATH)
+        manifest_value = json.loads(index_manifest.read_text(encoding="utf-8")) if index_manifest.is_file() else {}
+        for name, value in configured.items(): setattr(enron_config, name, value)
+    payload = json.loads(source.read_text(encoding="utf-8"))
+    observed = {item["metric_name"]: item for item in payload["metrics"]}
+    metrics = _reserved_metrics(Stage.E0, status="NOT_MEASURED", reason="Not emitted by the independent Enron baseline.")
+    for name, item in observed.items():
+        metrics[name] = _metric(item["metric_value"], item["unit"], item.get("status", "AVAILABLE"), item.get("notes"))
+    return _base_artifact("enron", Stage.E0, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": embedding_provider, "embedding_model": embedding_model, "embedding_dimension": manifest_value.get("embedding_dimension"), "generator_provider": "ollama", "generator_model": generation_model, "ollama_base_url": ollama_base_url, "retrieval_backend": "hybrid", "dense_k": 20, "lexical_k": 20, "fused_k": 5, "bm25_enabled": True, "fusion_method": "reciprocal_rank_fusion", "top_k": 5, "reranker_enabled": False, "reranker_model": None, "calculator_enabled": False, "retrieval_mode": "multi_user", "chunking": "full email"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
+
+
+def _run_financebench_e0(manifest: EvaluationManifest, output_root: Path, generation_model: str, index_dir: Path,
+                         embedding_provider: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
+    configuration = FinanceBenchBaselineConfig(dataset_path=Path("data/financebench"), index_dir=index_dir, generator_model=generation_model,
+                                               embedding_provider=embedding_provider, embedding_model=embedding_model, ollama_base_url=ollama_base_url)
+    from baselines.financebench.adapter import FinanceBenchAdapter
+    adapter = FinanceBenchAdapter(configuration.dataset_path, configuration.source_mode)
+    pipeline = FinanceBenchBaselinePipeline(configuration, adapter=adapter); pipeline.prepare()
+    predictions = run_questions(adapter, pipeline, limit=len(manifest.question_ids))
+    if tuple(predictions) != manifest.question_ids: raise ValueError("FinanceBench predictions do not match the recorded manifest.")
+    prediction_path = output_root / "financebench" / "E0_predictions.json"; prediction_path.parent.mkdir(parents=True, exist_ok=True)
+    prediction_path.write_text(json.dumps(prediction_artifact(configuration, predictions), indent=2, sort_keys=True), encoding="utf-8")
+    result = score_predictions(adapter, predictions, FinanceBenchRetrievalMode.GLOBAL_RETRIEVAL, max_questions=len(manifest.question_ids))
+    score_path = output_root / "financebench" / "E0_metrics.json"; score_path.write_text(json.dumps(result.as_dict(), indent=2, sort_keys=True), encoding="utf-8")
+    metrics = _reserved_metrics(Stage.E0, status="NOT_MEASURED", reason="Not emitted by the independent FinanceBench baseline.")
+    for name, value in result.metrics.items(): metrics[name] = _metric(value, _METRIC_UNITS.get(name, "ratio"), "AVAILABLE")
+    configuration_summary = configuration.summary() | {"embedding_dimension": json.loads(configuration.manifest_path.read_text(encoding="utf-8")).get("embedding_dimension"), "generator_provider": "ollama", "ollama_base_url": ollama_base_url, "bm25_enabled": True, "fusion_method": "reciprocal_rank_fusion", "reranker_model": configuration.reranker_model if configuration.reranker_enabled else None}
+    return _base_artifact("financebench", Stage.E0, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration=configuration_summary, source_artifacts=[str(prediction_path), str(score_path)], failures={"count": 0, "rate": 0.0}), [str(prediction_path), str(score_path)]
+
+
+def _blocked(dataset: str, stage: Stage, manifest: EvaluationManifest, reason: str, rag_configuration: dict[str, Any] | None = None) -> dict[str, Any]:
+    return _base_artifact(dataset, stage, manifest, _reserved_metrics(stage, status="BLOCKED", reason=reason), run_status="BLOCKED", reason=reason, rag_configuration=rag_configuration or {}, source_artifacts=[], failures={"count": None, "rate": None, "status": "NOT_RUN"})
+
+
+def _not_run(dataset: str, stage: Stage, manifest: EvaluationManifest, reason: str, rag_configuration: dict[str, Any] | None = None) -> dict[str, Any]:
+    return _base_artifact(dataset, stage, manifest, _reserved_metrics(stage, status="NOT_RUN", reason=reason), run_status="NOT_RUN", reason=reason, rag_configuration=rag_configuration or {}, source_artifacts=[], failures={"count": None, "rate": None, "status": "NOT_RUN"})
+
+
+def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str,
+                   embedding_provider: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
+    variants = {Stage.E1: "baseline_abe", Stage.E2: "baseline_abe_dp", Stage.E3: "baseline_abe_dp_he", Stage.E4: "baseline_abe_dp_he_pprg", Stage.E5: "full_hp_rag"}
+    if embedding_provider != "ollama":
+        raise RuntimeError("Protected stages require --embedding-provider ollama; no provider substitution is permitted.")
+    required = ("HP_RAG_MINIO_ENDPOINT", "HP_RAG_MINIO_BUCKET", "HP_RAG_MINIO_ACCESS_KEY", "HP_RAG_MINIO_SECRET_KEY", "HP_RAG_OPENABE_IMAGE")
+    missing = [name for name in required if not os.environ.get(name)]
+    if missing: raise RuntimeError("Missing protected experiment providers: " + ", ".join(missing))
+    from experiments.hp_rag.workload import load_enron_workload_for_question_ids, run_real_variant
+    if dataset == "enron": workload, version = load_enron_workload_for_question_ids(Path("baselines/enron/data"), manifest.question_ids), "enron_qa_0922"
+    else:
+        from experiments.hp_rag.financebench_workload import load_financebench_workload_for_question_ids
+        workload, version = load_financebench_workload_for_question_ids(Path("data/financebench"), manifest.question_ids), "financebench_evidence"
+    result = run_real_variant(variants[stage], workload, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model if stage in {Stage.E4, Stage.E5} else None, minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=os.environ.get("HP_RAG_OPENABE_AUTHORITY_DIRECTORY", "var/stagewise/openabe"), top_k=5, storage_prefix="stagewise", dataset=dataset, dataset_version=version)
+    source = output_root / dataset / f"{stage.value}_provider_measurements.json"; source.parent.mkdir(parents=True, exist_ok=True); source.write_text(json.dumps(result.as_dict(), indent=2, sort_keys=True), encoding="utf-8")
+    metrics = _reserved_metrics(stage, status="NOT_MEASURED", reason="The existing provider adapter did not emit this metric.")
+    aliases = {"retrieval_latency": "retrieval_latency_seconds", "generation_latency": "generation_latency_seconds", "end_to_end_latency": "end_to_end_latency_seconds", "he_latency": "ckks_refinement_latency_seconds", "privacy_budget_consumption": "dp_privacy_budget_consumed"}
+    for item in result.as_dict()["metrics"]:
+        name = aliases.get(item["metric_name"], item["metric_name"])
+        if name in metrics: metrics[name] = _metric(item["metric_value"], item["unit"], item["status"], item.get("notes"))
+    dimension = next((item["metric_value"] for item in result.as_dict()["metrics"] if item["metric_name"] == "embedding_dimension"), None)
+    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "top_k": 5, "chunking": "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
+
+
+def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None) -> Path:
+    if dataset == "enron": manifest = build_enron_manifest(n, seed)
+    elif dataset == "financebench": manifest = build_financebench_manifest(n, dataset_path=Path("data/financebench"))
+    else: raise ValueError("dataset must be enron or financebench")
+    manifest_name = f"{dataset}_n{n}" + (f"_seed{seed}" if dataset == "enron" else "") + ".json"
+    write_manifest(output_root / "manifests" / manifest_name, manifest)
+    selected_model = embedding_model or (os.environ.get("HP_RAG_EMBEDDING_MODEL") if embedding_provider == "ollama" else "BAAI/bge-base-en-v1.5")
+    selected_url = ollama_base_url or os.environ.get("HP_RAG_OLLAMA_BASE_URL", "http://127.0.0.1:11434")
+    selected_configuration = {"embedding_provider": embedding_provider, "embedding_model": selected_model, "embedding_dimension": None, "generator_provider": "ollama", "generator_model": generation_model, "ollama_base_url": selected_url}
+    if dry_run:
+        artifact = _not_run(dataset, stage, manifest, "FULL_EVALUATION_DEFERRED_TO_MORE_POWERFUL_MACHINE", selected_configuration)
+    elif stage is Stage.E0:
+        try:
+            if not selected_model: raise RuntimeError("An Ollama embedding model is required; pass --embedding-model or set HP_RAG_EMBEDDING_MODEL.")
+            artifact, _sources = _run_enron_e0(manifest, output_root, generation_model, embedding_provider, selected_model, selected_url, index_dir) if dataset == "enron" else _run_financebench_e0(manifest, output_root, generation_model, index_dir or Path(f"index/financebench_stagewise_n{n}"), embedding_provider, selected_model, selected_url)
+        except Exception as exc:
+            artifact = _blocked(dataset, stage, manifest, f"Plaintext baseline was not run successfully: {type(exc).__name__}: {exc}", selected_configuration)
+    elif stage is not Stage.E0 and run_protected:
+        try:
+            if not selected_model: raise RuntimeError("An Ollama embedding model is required; pass --embedding-model or set HP_RAG_EMBEDDING_MODEL.")
+            artifact, _sources = _run_protected(dataset, stage, manifest, output_root, generation_model, embedding_provider, selected_model, selected_url)
+        except Exception as exc: artifact = _blocked(dataset, stage, manifest, f"Protected experiment was not run successfully: {type(exc).__name__}: {exc}", selected_configuration)
+    else:
+        adapter = "The existing real-provider workload has not yet been adapted to consume this stagewise manifest without changing its protected workload semantics."
+        if dataset == "financebench": adapter = "Protected FinanceBench adapter is implemented but requires explicit --run-protected and configured real providers."
+        elif stage is Stage.E4: adapter = "Isolated E4/PPRG adapter is implemented but requires explicit --run-protected and configured real providers."
+        elif not run_protected: adapter = "Protected execution requires explicit --run-protected plus the configured external providers; no production runtime configuration is changed."
+        artifact = _blocked(dataset, stage, manifest, adapter, selected_configuration)
+    path = _write_artifact(_artifact_path(output_root, dataset, stage), artifact)
+    current = list(output_root.glob("enron/E*.json")) + list(output_root.glob("financebench/E*.json"))
+    artifacts = [json.loads(item.read_text(encoding="utf-8")) for item in current]
+    write_reports(current, output_root); write_fairness_report(artifacts, output_root / "fairness_report.json")
+    return path
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run an isolated, cumulative HP-RAG evaluation stage.")
+    parser.add_argument("--dataset", required=True, choices=("enron", "financebench")); parser.add_argument("--stage", choices=[stage.value for stage in Stage]); parser.add_argument("--all-stages", action="store_true")
+    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the existing real-provider workload after provider preflight."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
+    args = parser.parse_args(argv)
+    if args.all_stages == (args.stage is not None): parser.error("Specify exactly one of --stage or --all-stages.")
+    stages = tuple(Stage) if args.all_stages else (Stage(args.stage),)
+    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url))
+    return 0
+
+
+if __name__ == "__main__": raise SystemExit(main())

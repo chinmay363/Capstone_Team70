@@ -66,6 +66,8 @@ def _configuration_snapshot(mode: str | None, seed: int) -> dict:
         "dataset": config.HF_DATASET_NAME,
         "dataset_version": config.DATASET_VERSION,
         "embedding_model": config.EMBEDDING_MODEL,
+        "embedding_provider": config.EMBEDDING_PROVIDER,
+        "ollama_base_url": config.OLLAMA_BASE_URL if config.EMBEDDING_PROVIDER == "ollama" else None,
         "embedding_normalize": config.EMBED_NORMALIZE,
         "embedding_query_prefix": config.EMBED_QUERY_PREFIX,
         "llm_model": config.LLM_MODEL,

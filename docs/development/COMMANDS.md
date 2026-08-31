@@ -53,6 +53,19 @@ python -m evaluation.financebench.runner --dataset-path data/financebench --pred
 `hp_rag.datasets.FinanceBenchDatasetAdapter` remains a separate ingestion
 adapter and is never imported by the plaintext baseline.
 
+## Stage-wise evaluation
+
+The cumulative, evaluation-only E0--E5 runner preserves baseline metric
+definitions and writes status-bearing artifacts under `results/stagewise/`.
+It never disables normal HP-RAG protections. See
+[STAGEWISE_EVALUATION.md](../evaluation/STAGEWISE_EVALUATION.md) for provider
+requirements and all stage commands.
+
+```powershell
+python -m evaluation.stagewise.runner --dataset enron --stage E0 --n 20 --seed 42 --generation-model llama3.2:1b
+python -m evaluation.stagewise.runner --dataset financebench --stage E0 --n 20 --generation-model llama3.2:1b --index-dir index/financebench_stagewise_n20
+```
+
 ## External provider integrations
 
 - MinIO: set `HP_RAG_RUN_MINIO_INTEGRATION=1` and the documented
@@ -61,3 +74,17 @@ adapter and is never imported by the plaintext baseline.
   `python -m pytest -q tests/integration/test_ollama_integration.py`.
 - Ollama generation: set `HP_RAG_RUN_OLLAMA_GENERATION_INTEGRATION=1`, then run
   `python -m pytest -q tests/integration/test_ollama_generation_integration.py`.
+# Stagewise controlled evaluation (provider parity)
+
+Use the same Ollama embedding provider/model on E0 through E5.  E1--E5 also
+require `--run-protected` and the `HP_RAG_MINIO_*`/`HP_RAG_OPENABE_IMAGE`
+provider settings.  Use a fresh output root; stage artifacts are immutable.
+
+```powershell
+python -m evaluation.stagewise.runner --dataset enron --stage E0 --n 20 --seed 42 --embedding-provider ollama --embedding-model <MODEL> --ollama-base-url http://127.0.0.1:11434 --generation-model llama3.2:1b --output-root results/stagewise/enron-n20
+python -m evaluation.stagewise.module_benchmark --dataset enron --module dp --mode live --n 20 --seed 42 --embedding-provider ollama --embedding-model <MODEL> --live-adapter package.module:factory --output-root results/stagewise/enron-n20
+```
+
+On this development laptop, use `--dry-run`; it never invokes providers or
+builds indexes.  Fixture module checks remain available with `--mode fixture
+--input <fixture.json>`.

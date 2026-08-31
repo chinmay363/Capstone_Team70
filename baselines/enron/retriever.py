@@ -17,21 +17,25 @@ import pickle
 
 import faiss
 import numpy as np
-import torch
-from sentence_transformers import SentenceTransformer
 
 from baselines.enron import config, reranker
+from baselines.common.embeddings import EmbeddingProvider, create_embedding_provider
 from baselines.common.retrieval import reciprocal_rank_fusion, tokenize
 
 
 class EnronRetriever:
-    def __init__(self):
+    def __init__(self, embedding_provider: EmbeddingProvider | None = None):
         self.index = faiss.read_index(config.FAISS_INDEX_PATH)
         with open(config.METADATA_PATH, "r", encoding="utf-8") as f:
             self.metadata = json.load(f)
 
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-        self.model = SentenceTransformer(config.EMBEDDING_MODEL, device=device)
+        self.embedding_provider = embedding_provider or create_embedding_provider(
+            config.EMBEDDING_PROVIDER, config.EMBEDDING_MODEL,
+            ollama_base_url=config.OLLAMA_BASE_URL,
+            timeout_seconds=config.EMBEDDING_TIMEOUT_SECONDS,
+            normalize=config.EMBED_NORMALIZE,
+        )
+        self._require_compatible_index()
 
         self.bm25 = None
         if config.RETRIEVER_BACKEND in ("bm25", "hybrid"):
@@ -40,12 +44,23 @@ class EnronRetriever:
 
 
     def _embed_query(self, query: str) -> np.ndarray:
-        prefixed = config.EMBED_QUERY_PREFIX + query
-        vec = self.model.encode(
-            [prefixed],
-            normalize_embeddings=config.EMBED_NORMALIZE,
-        )
-        return np.asarray(vec, dtype="float32")
+        prefix = config.EMBED_QUERY_PREFIX if self.embedding_provider.provider_name == "local_huggingface" else ""
+        return np.asarray(self.embedding_provider.embed_query(prefix + query), dtype="float32")
+
+    def _require_compatible_index(self) -> None:
+        try:
+            with open(config.INDEX_MANIFEST_PATH, "r", encoding="utf-8") as handle:
+                manifest = json.load(handle)
+        except FileNotFoundError as exc:
+            raise FileNotFoundError("Enron index manifest is required to verify embedding compatibility.") from exc
+        # Historical BGE manifests predate the provider field.  Treat only
+        # that legacy shape as local Hugging Face; never infer it for Ollama.
+        recorded_provider = manifest.get("embedding_provider", "local_huggingface")
+        if recorded_provider != self.embedding_provider.provider_name or manifest.get("embedding_model") != self.embedding_provider.model_name:
+            raise ValueError("Enron index embedding provider/model is incompatible; rebuild the index.")
+        dimension = manifest.get("embedding_dimension")
+        if not isinstance(dimension, int) or dimension != self.index.d:
+            raise ValueError("Enron index manifest embedding dimension is incompatible with FAISS.")
 
     def _dense_rank(self, query: str, fetch_k: int) -> list[int]:
         query_vec = self._embed_query(query)

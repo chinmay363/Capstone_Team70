@@ -12,7 +12,10 @@
   ingestion, datasets, retrieval, generation, identity, policy, key management,
   security, privacy, audit, lifecycle, orchestration, API, and configuration.
 - `evaluation/` owns reproducible Enron and FinanceBench benchmark formulas and
-  runners. It depends on the systems it evaluates, never the reverse.
+  runners. `evaluation/stagewise/` adds evaluation-only E0--E5 manifests,
+  status-bearing normalized result artifacts, fairness checks, and presentation
+  reports; it never changes production runtime composition. It depends on the
+  systems it evaluates, never the reverse.
 - `experiments/` contains append-only HP-RAG ablation and performance harnesses.
 - `tests/` contains all automated verification, grouped by unit, security,
   integration, datasets, evaluation, and regression responsibility.
