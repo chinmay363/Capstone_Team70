@@ -3,25 +3,16 @@
 from __future__ import annotations
 
 import ast
-import importlib
 import json
-import sys
 from pathlib import Path
 
 import numpy as np
 import pytest
 
+BASELINE_DIR = Path(__file__).resolve().parents[2] / "baselines" / "enron_rag"
 
-BASELINE_DIR = Path(__file__).resolve().parents[1] / "enron_rag"
-if str(BASELINE_DIR) not in sys.path:
-    sys.path.insert(0, str(BASELINE_DIR))
-
-data_loader = importlib.import_module("data_loader")
-embed_index = importlib.import_module("embed_index")
-evaluation = importlib.import_module("evaluation")
-evaluate = importlib.import_module("evaluate")
-generator = importlib.import_module("generator")
-analyze_results = importlib.import_module("analyze_results")
+from baselines.enron_rag import data_loader, embed_index, generator
+from evaluation.enron import analyze_results, metrics as evaluation, runner as evaluate
 
 
 def test_normalization_is_reproducible_with_enron_schema(monkeypatch) -> None:

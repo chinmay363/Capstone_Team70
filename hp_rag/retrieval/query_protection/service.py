@@ -6,9 +6,9 @@ import hashlib
 import hmac
 from dataclasses import dataclass
 
-from hp_rag.domain.models import AuditEvent, CandidateChunk, PrivacyOperation, RetrievalRequest, RetrievalScope
-from hp_rag.exceptions import ConfigurationError, PrivacyBudgetExhaustedError
-from hp_rag.interfaces.providers import VectorIndexProvider
+from hp_rag.core.models import AuditEvent, CandidateChunk, PrivacyOperation, RetrievalRequest, RetrievalScope
+from hp_rag.core.exceptions import ConfigurationError, PrivacyBudgetExhaustedError
+from hp_rag.core.protocols import VectorIndexProvider
 from hp_rag.privacy.budgets import PrivacyBudgetManager
 
 

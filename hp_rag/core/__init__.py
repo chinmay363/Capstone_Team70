@@ -1,6 +1,6 @@
 """Domain entities shared across independently deployable HP-RAG modules."""
 
-from hp_rag.domain.models import (
+from hp_rag.core.models import (
     AuditEvent,
     CandidateChunk,
     ContextCitation,

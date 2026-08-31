@@ -8,7 +8,7 @@ from datetime import timedelta
 from pathlib import Path
 from typing import Mapping
 
-from hp_rag.exceptions import ConfigurationError
+from hp_rag.core.exceptions import ConfigurationError
 
 
 def _read_path(value: str, repository_root: Path) -> Path:

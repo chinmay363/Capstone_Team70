@@ -58,7 +58,7 @@ def test_ollama_provider_records_complete_embedding_metadata(monkeypatch: pytest
         captured["timeout"] = timeout
         return FakeResponse({"model": "embeddinggemma", "embeddings": [[0.2, -0.4, 0.6]]})
 
-    monkeypatch.setattr("hp_rag.embeddings.ollama.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("hp_rag.retrieval.dense.ollama.request.urlopen", fake_urlopen)
     provider = OllamaEmbeddingProvider("http://127.0.0.1:11434", "embeddinggemma", expected_dimension=3)
 
     embedding = provider.embed((chunk(),))[0]
@@ -96,7 +96,7 @@ def test_embedding_service_rejects_inactive_chunks() -> None:
 
 def test_ollama_provider_rejects_malformed_vectors(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "hp_rag.embeddings.ollama.request.urlopen",
+        "hp_rag.retrieval.dense.ollama.request.urlopen",
         lambda *arguments, **keywords: FakeResponse({"embeddings": [[float("nan")]]}),
     )
 

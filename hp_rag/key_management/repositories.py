@@ -11,8 +11,8 @@ from datetime import datetime
 from pathlib import Path
 from threading import RLock
 
-from hp_rag.domain.models import EncryptionKey, KeyMetadata, KeyVersion
-from hp_rag.exceptions import KeyUnavailableError
+from hp_rag.core.models import EncryptionKey, KeyMetadata, KeyVersion
+from hp_rag.core.exceptions import KeyUnavailableError
 
 
 @dataclass(frozen=True, slots=True)

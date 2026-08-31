@@ -7,7 +7,7 @@ import secrets
 from abc import ABC, abstractmethod
 from pathlib import Path
 
-from hp_rag.exceptions import KeyManagementError
+from hp_rag.core.exceptions import KeyManagementError
 
 
 class MasterKeyProvider(ABC):

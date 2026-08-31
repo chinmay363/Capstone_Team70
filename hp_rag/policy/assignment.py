@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Mapping
 
-from hp_rag.domain.models import ClearanceLevel, DocumentChunk, Policy, PolicyRule, SensitivityLevel
-from hp_rag.exceptions import PolicyEvaluationError
+from hp_rag.core.models import ClearanceLevel, DocumentChunk, Policy, PolicyRule, SensitivityLevel
+from hp_rag.core.exceptions import PolicyEvaluationError
 
 
 @dataclass(frozen=True, slots=True)

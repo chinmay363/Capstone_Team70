@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
-from hp_rag.domain.models import CandidateChunk
-from hp_rag.exceptions import ConfigurationError
+from hp_rag.core.models import CandidateChunk
+from hp_rag.core.exceptions import ConfigurationError
 
 
 @dataclass(frozen=True, slots=True)

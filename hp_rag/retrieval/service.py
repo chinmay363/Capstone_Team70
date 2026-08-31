@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from time import perf_counter
 from typing import Sequence
 
-from hp_rag.domain.models import CandidateChunk, RetrievalRequest, RetrievalScope
+from hp_rag.core.models import CandidateChunk, RetrievalRequest, RetrievalScope
 from hp_rag.audit import ObservabilityService
-from hp_rag.exceptions import ConfigurationError
-from hp_rag.interfaces.providers import HomomorphicEncryptionProvider
-from hp_rag.query_protection.service import ProtectedQuery, QueryProtectionService
+from hp_rag.core.exceptions import ConfigurationError
+from hp_rag.core.protocols import HomomorphicEncryptionProvider
+from hp_rag.retrieval.query_protection.service import ProtectedQuery, QueryProtectionService
 from hp_rag.retrieval.fusion import HybridRetrievalConfig, ReciprocalRankFusion
 from hp_rag.retrieval.lexical import BM25LexicalIndex
-from hp_rag.vector_index.faiss_index import FaissProtectedVectorIndex
+from hp_rag.retrieval.vector_index.faiss_index import FaissProtectedVectorIndex
 
 
 @dataclass(frozen=True, slots=True)

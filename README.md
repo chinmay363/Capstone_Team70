@@ -1,8 +1,8 @@
 # HP-RAG
 
 HP-RAG is a research prototype for hierarchical privacy-preserving enterprise
-RAG. The preserved `enron_rag/` directory is a plaintext baseline; the modular
-`hp_rag/` package contains the protected architecture under remediation.
+RAG. `baselines/enron_rag/` is the independent plaintext control; `hp_rag/`
+contains the protected implementation.
 
 ## Current state
 
@@ -53,9 +53,8 @@ privacy path.
 Its independent verification commands are:
 
 ```powershell
-cd enron_rag
-python verify_baseline.py
-python analyze_results.py --results results/latency_clean.json
+python -m baselines.enron_rag.verify_baseline
+python -m evaluation.enron.analyze_results --results baselines/enron_rag/results/latency_clean.json
 ```
 
 ## Validation
@@ -67,6 +66,8 @@ python -m pytest -q
 python -m hp_rag
 ```
 
-See [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) for verification
-evidence, [COMPLIANCE_AUDIT.md](COMPLIANCE_AUDIT.md) for the final requirement
-trace, and [DEVELOPMENT.md](DEVELOPMENT.md) for provider setup.
+See [the repository map](docs/repository/REPOSITORY_MAP.md) for orientation,
+[implementation status](docs/project/IMPLEMENTATION_STATUS.md) for verification
+evidence, [the compliance audit](docs/security/COMPLIANCE_AUDIT.md) for the
+final requirement trace, and [development setup](docs/development/DEVELOPMENT.md)
+for provider setup.

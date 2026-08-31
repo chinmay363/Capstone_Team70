@@ -8,8 +8,8 @@ from typing import Mapping, Sequence
 
 from rank_bm25 import BM25Okapi
 
-from hp_rag.domain.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
-from hp_rag.exceptions import ConfigurationError
+from hp_rag.core.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
+from hp_rag.core.exceptions import ConfigurationError
 
 
 def tokenize(text: str) -> tuple[str, ...]:

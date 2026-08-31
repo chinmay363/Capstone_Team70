@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
-from hp_rag.domain.models import (
+from hp_rag.core.models import (
     DecisionEffect,
     LifecycleStatus,
     PolicyContext,
     PolicyDecision,
     PolicyRule,
 )
-from hp_rag.exceptions import PolicyEvaluationError
-from hp_rag.interfaces.providers import PolicyEngine
+from hp_rag.core.exceptions import PolicyEvaluationError
+from hp_rag.core.protocols import PolicyEngine
 
 
 class RuleBasedPolicyEngine(PolicyEngine):

@@ -18,7 +18,7 @@ try:
 except ModuleNotFoundError:  # permits cached-artifact inspection without HF extras
     load_dataset = None
 
-import config
+from baselines.enron_rag import config
 
 
 def inspect_schema():

@@ -2,8 +2,8 @@
 
 import time
 
-from generator import Generator
-from retriever import EnronRetriever
+from baselines.enron_rag.generator import Generator
+from baselines.enron_rag.retriever import EnronRetriever
 
 
 class RAGPipeline:

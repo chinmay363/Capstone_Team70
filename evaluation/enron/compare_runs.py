@@ -8,7 +8,7 @@ import argparse
 import json
 import os
 
-import config
+from baselines.enron_rag import config
 
 
 def load_summary(run_name: str) -> dict:

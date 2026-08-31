@@ -9,17 +9,17 @@ from uuid import uuid4
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from hp_rag.domain.models import (
+from hp_rag.core.models import (
     DocumentChunk,
     EncryptionKey,
     KeyMetadata,
     KeyVersion,
 )
 from hp_rag.audit import ObservabilityService
-from hp_rag.exceptions import AuthorizationDeniedError, KeyManagementError, KeyUnavailableError
-from hp_rag.interfaces.providers import KeyManagementProvider
-from hp_rag.kma.master_keys import MasterKeyProvider
-from hp_rag.kma.repositories import ProtectedKeyRecord, ProtectedKeyRepository
+from hp_rag.core.exceptions import AuthorizationDeniedError, KeyManagementError, KeyUnavailableError
+from hp_rag.core.protocols import KeyManagementProvider
+from hp_rag.key_management.master_keys import MasterKeyProvider
+from hp_rag.key_management.repositories import ProtectedKeyRecord, ProtectedKeyRepository
 from hp_rag.policy.capabilities import AuthorizationGrant, AuthorizationGrantIssuer
 
 

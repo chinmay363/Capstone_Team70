@@ -6,8 +6,8 @@ import argparse
 import json
 import os
 
-import config
-from evaluation import EvaluationSuite, rank_metrics
+from baselines.enron_rag import config
+from evaluation.enron.metrics import EvaluationSuite, rank_metrics
 
 
 def _load_content_ids() -> dict[str, str]:

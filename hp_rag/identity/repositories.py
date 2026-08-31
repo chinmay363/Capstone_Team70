@@ -8,8 +8,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from threading import RLock
 
-from hp_rag.domain.models import ClearanceLevel, Role, User, UserAttribute
-from hp_rag.exceptions import ConfigurationError, ResourceNotFoundError
+from hp_rag.core.models import ClearanceLevel, Role, User, UserAttribute
+from hp_rag.core.exceptions import ConfigurationError, ResourceNotFoundError
 
 
 class UserRepository(ABC):

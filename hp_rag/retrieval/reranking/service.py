@@ -6,8 +6,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Sequence
 
-from hp_rag.domain.models import DocumentChunk, LifecycleStatus
-from hp_rag.exceptions import ConfigurationError, ExternalServiceError
+from hp_rag.core.models import DocumentChunk, LifecycleStatus
+from hp_rag.core.exceptions import ConfigurationError, ExternalServiceError
 
 
 @dataclass(frozen=True, slots=True)

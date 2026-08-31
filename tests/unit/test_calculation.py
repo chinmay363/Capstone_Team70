@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 
-from hp_rag.calculation import AuthorizationSafeCalculator, CalculationHelper
+from hp_rag.generation.calculation import AuthorizationSafeCalculator, CalculationHelper
 from hp_rag.domain.models import DocumentChunk
 from hp_rag.exceptions import ConfigurationError
 

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from hp_rag.domain.models import LifecycleStatus, Policy, PolicyContext, User, DocumentChunk
-from hp_rag.exceptions import PolicyEvaluationError
+from hp_rag.core.models import LifecycleStatus, Policy, PolicyContext, User, DocumentChunk
+from hp_rag.core.exceptions import PolicyEvaluationError
 
 
 class PolicyInformationPoint:

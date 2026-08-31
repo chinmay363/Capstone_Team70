@@ -6,7 +6,7 @@ import re
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 
-from hp_rag.domain.models import PIIFinding, PIIStatus
+from hp_rag.core.models import PIIFinding, PIIStatus
 
 
 class PIIDetector(ABC):

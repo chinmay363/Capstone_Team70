@@ -114,7 +114,7 @@ Status: IMPLEMENTED — OpenABE and the live MinIO encrypted-record repository a
 - `MinioEncryptedChunkRepository` persists encrypted records only; in-memory
   and file repositories remain development/test implementations.
 - Real-provider verification: the Ubuntu/WSL suite passed all five OpenABE
-  tests with `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.
+  tests with `HP_RAG_OPENABE_IMAGE=hp-rag-openabe-tool:local`.
   Native Linux dispatch invokes `bash` directly; Windows-hosted Python still
   dispatches through `wsl.exe`.
 - `test_minio_integration.py` is a separate opt-in real-server test. It writes

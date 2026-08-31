@@ -20,7 +20,7 @@ from langchain_ollama import ChatOllama
 from langchain_core.prompts import PromptTemplate
 from langchain_core.output_parsers import StrOutputParser
 
-import config
+from baselines.enron_rag import config
 
 # Mirrors the paper's "QA With Email Prompt" (Appendix B.5) fairly closely,
 # but adapted for multi-document context since we retrieve top-k emails.

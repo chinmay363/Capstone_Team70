@@ -5,10 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Iterable
 
-from hp_rag.classification.sensitivity import ChunkClassificationService
-from hp_rag.domain.models import Document, DocumentChunk, Policy
+from hp_rag.ingestion.classification.sensitivity import ChunkClassificationService
+from hp_rag.core.models import Document, DocumentChunk, Policy
 from hp_rag.ingestion.chunking import TextChunker
-from hp_rag.interfaces.providers import DatasetAdapter
+from hp_rag.core.protocols import DatasetAdapter
 from hp_rag.policy.assignment import PolicyAssignmentService
 
 

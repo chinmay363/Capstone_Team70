@@ -6,9 +6,9 @@ from dataclasses import dataclass
 from dataclasses import replace
 from collections.abc import Sequence
 
-from hp_rag.domain.models import DocumentChunk, Embedding, LifecycleStatus
-from hp_rag.exceptions import ConfigurationError
-from hp_rag.interfaces.providers import EmbeddingProvider
+from hp_rag.core.models import DocumentChunk, Embedding, LifecycleStatus
+from hp_rag.core.exceptions import ConfigurationError
+from hp_rag.core.protocols import EmbeddingProvider
 
 
 @dataclass(frozen=True, slots=True)

@@ -80,7 +80,7 @@ Windows backend result with the real `NyuB/openABE-tools` container provider ena
   independent retrieval/answer/latency metrics, historical-result read-only
   analysis, overwrite refusal, plaintext generator prompt construction, and
   the absence of HP-RAG imports in baseline modules.
-- `python enron_rag/verify_baseline.py` verified cached Enron artifacts:
+- `python -m baselines.enron_rag.verify_baseline` verified cached Enron artifacts:
   73,772 documents/indexed vectors, 105,515 dev QA pairs, 89,316 test QA
   pairs, and 333,473 train QA pairs. A real BGE two-document FAISS build and
   real hybrid retrieval smoke passed. Canonical Ollama generation is blocked:
@@ -129,7 +129,7 @@ Windows backend result with the real `NyuB/openABE-tools` container provider ena
   Focused and affected-path result: **47 passed**.
 - OpenABE host-dispatch tests verify Windows → `wsl.exe` and Linux/WSL → native
   `bash`. The real Ubuntu/WSL OpenABE suite passed: **5 passed** with
-  `HP_RAG_OPENABE_ROOT=/home/chinmay/hp-rag-provider-build/openabe`.
+  `HP_RAG_OPENABE_IMAGE=hp-rag-openabe-tool:local`.
 - Real Ollama Windows-host smoke: **1 passed** with explicitly configured
   `llama3.2:1b`. `/api/tags` confirmed the model and `/api/embed` returned a
   finite 2048-dimensional vector. The test verifies returned model/dimension

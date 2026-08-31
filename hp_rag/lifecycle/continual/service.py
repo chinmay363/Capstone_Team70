@@ -8,22 +8,22 @@ import json
 from dataclasses import dataclass, replace
 
 from hp_rag.audit import ObservabilityService
-from hp_rag.continual.repositories import (
+from hp_rag.lifecycle.continual.repositories import (
     ContinualOperation, ContinualOperationRepository, ContinualTarget,
     DocumentVersionRepository, DocumentVersionState,
 )
-from hp_rag.deletion import DeletionOperationRepository
-from hp_rag.domain.models import Document
-from hp_rag.embeddings import EmbeddingService
-from hp_rag.encryption import EncryptedChunkStorageService
-from hp_rag.exceptions import AuthenticationError, ConfigurationError, ResourceNotFoundError
+from hp_rag.lifecycle.deletion import DeletionOperationRepository
+from hp_rag.core.models import Document
+from hp_rag.retrieval.dense import EmbeddingService
+from hp_rag.security.encryption import EncryptedChunkStorageService
+from hp_rag.core.exceptions import AuthenticationError, ConfigurationError, ResourceNotFoundError
 from hp_rag.identity import IAMService
 from hp_rag.ingestion import DocumentIngestionService
-from hp_rag.kma import KeyManagementService
+from hp_rag.key_management import KeyManagementService
 from hp_rag.policy import PolicyEnforcementPoint, PolicyRepository
 from hp_rag.privacy import EmbeddingPrivacyService
 from hp_rag.retrieval import BM25LexicalIndex
-from hp_rag.vector_index import FaissProtectedVectorIndex
+from hp_rag.retrieval.vector_index import FaissProtectedVectorIndex
 
 
 @dataclass(frozen=True, slots=True)

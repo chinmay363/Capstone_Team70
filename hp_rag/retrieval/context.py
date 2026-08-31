@@ -5,12 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from typing import Sequence
 
-from hp_rag.domain.models import DocumentChunk, RetrievalRequest, RetrievalScope
+from hp_rag.core.models import DocumentChunk, RetrievalRequest, RetrievalScope
 from hp_rag.audit import ObservabilityService
-from hp_rag.deletion.repositories import DeletionOperationRepository
-from hp_rag.continual import DocumentVersionRepository
-from hp_rag.encryption import EncryptedChunkStorageService
-from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ResourceNotFoundError
+from hp_rag.lifecycle.deletion.repositories import DeletionOperationRepository
+from hp_rag.lifecycle.continual import DocumentVersionRepository
+from hp_rag.security.encryption import EncryptedChunkStorageService
+from hp_rag.core.exceptions import AuthenticationError, AuthorizationDeniedError, ResourceNotFoundError
 from hp_rag.identity import IAMService
 from hp_rag.policy import PolicyEnforcementPoint, PolicyRepository
 from hp_rag.retrieval.service import ProtectedRetrieval, SecureRetrievalService

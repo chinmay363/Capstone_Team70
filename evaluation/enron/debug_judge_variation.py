@@ -14,7 +14,7 @@ Usage:
 import argparse
 import json
 
-from generator import Judge
+from baselines.enron_rag.generator import Judge
 
 
 def main(results_path: str, n: int, judge_models: list[str]):

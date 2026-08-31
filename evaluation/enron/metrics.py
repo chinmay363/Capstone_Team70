@@ -14,7 +14,7 @@ from math import log2
 from statistics import mean
 from typing import Any
 
-import scoring
+from evaluation.enron import scoring
 
 
 @dataclass(frozen=True)

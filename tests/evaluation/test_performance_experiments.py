@@ -8,7 +8,7 @@ import pytest
 
 from hp_rag.config.settings import Settings
 from hp_rag.exceptions import ConfigurationError
-from hp_rag.experiments.performance import (
+from experiments.hp_rag.performance import (
     LatencySummary,
     PerformanceResult,
     PerformanceResultRepository,

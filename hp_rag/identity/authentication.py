@@ -9,10 +9,10 @@ import hmac
 import json
 from datetime import datetime, timedelta, timezone
 
-from hp_rag.domain.models import User
-from hp_rag.exceptions import AuthenticationError, InactiveUserError, ResourceNotFoundError
+from hp_rag.core.models import User
+from hp_rag.core.exceptions import AuthenticationError, InactiveUserError, ResourceNotFoundError
 from hp_rag.identity.repositories import UserRepository
-from hp_rag.interfaces.providers import AuthenticationProvider
+from hp_rag.core.protocols import AuthenticationProvider
 
 
 def _encode_part(value: bytes) -> str:

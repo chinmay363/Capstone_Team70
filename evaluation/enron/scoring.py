@@ -30,7 +30,7 @@ import re
 import string
 from collections import Counter
 
-import config
+from baselines.enron_rag import config
 
 
 def normalize_answer(s: str) -> str:

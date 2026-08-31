@@ -18,7 +18,7 @@ import re
 
 from rank_bm25 import BM25Okapi
 
-import config
+from baselines.enron_rag import config
 
 
 def tokenize(text: str) -> list[str]:

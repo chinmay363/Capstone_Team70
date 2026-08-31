@@ -27,7 +27,7 @@ from hp_rag.domain.models import ClearanceLevel, Document, PrivacyBudget, Privac
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.exceptions import ConfigurationError
-from hp_rag.experiments.ablations import AblationMetric, AblationResult, AblationResultRepository, build_recorded_result
+from experiments.hp_rag.ablations import AblationMetric, AblationResult, AblationResultRepository, build_recorded_result
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, InMemoryUserRepository

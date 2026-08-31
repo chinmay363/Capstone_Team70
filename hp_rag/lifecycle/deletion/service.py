@@ -5,15 +5,15 @@ from __future__ import annotations
 from collections.abc import Iterable
 
 from hp_rag.audit import ObservabilityService
-from hp_rag.deletion.repositories import DeletionOperation, DeletionOperationRepository, DeletionTarget
-from hp_rag.domain.models import DeletionRequest, DeletionResult, DeletionVerificationResult
-from hp_rag.encryption import EncryptedChunkStorageService
-from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, DeletionVerificationError, ResourceNotFoundError
+from hp_rag.lifecycle.deletion.repositories import DeletionOperation, DeletionOperationRepository, DeletionTarget
+from hp_rag.core.models import DeletionRequest, DeletionResult, DeletionVerificationResult
+from hp_rag.security.encryption import EncryptedChunkStorageService
+from hp_rag.core.exceptions import AuthenticationError, AuthorizationDeniedError, DeletionVerificationError, ResourceNotFoundError
 from hp_rag.identity import IAMService
-from hp_rag.kma import KeyManagementService
+from hp_rag.key_management import KeyManagementService
 from hp_rag.policy import PolicyEnforcementPoint, PolicyRepository
 from hp_rag.retrieval import BM25LexicalIndex
-from hp_rag.vector_index import FaissProtectedVectorIndex
+from hp_rag.retrieval.vector_index import FaissProtectedVectorIndex
 
 
 class DeletionService:

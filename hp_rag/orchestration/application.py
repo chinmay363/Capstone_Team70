@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from hp_rag.config.settings import Settings
-from hp_rag.exceptions import ConfigurationError
+from hp_rag.core.exceptions import ConfigurationError
 
 
 @dataclass(frozen=True, slots=True)

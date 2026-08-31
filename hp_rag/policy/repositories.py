@@ -8,8 +8,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from threading import RLock
 
-from hp_rag.domain.models import Policy, PolicyRule
-from hp_rag.exceptions import ConfigurationError, PolicyEvaluationError
+from hp_rag.core.models import Policy, PolicyRule
+from hp_rag.core.exceptions import ConfigurationError, PolicyEvaluationError
 
 
 class PolicyRepository(ABC):

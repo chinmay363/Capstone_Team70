@@ -31,7 +31,7 @@ from hp_rag.classification import (
     RegexPIIDetector,
     RuleBasedSensitivityClassifier,
 )
-from hp_rag.composition import ProtectedRuntimeFactory, RuntimeSecrets
+from hp_rag.orchestration.composition import ProtectedRuntimeFactory, RuntimeSecrets
 from hp_rag.config import Settings
 from hp_rag.domain.models import ClearanceLevel, DocumentChunk, Policy, PolicyRule, PrivacyLevel, Role, SensitivityLevel, User
 from hp_rag.encryption import OpenABECommandProvider

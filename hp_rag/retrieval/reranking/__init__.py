@@ -1,6 +1,6 @@
 """Post-authorization reranking providers."""
 
-from hp_rag.reranking.service import (
+from hp_rag.retrieval.reranking.service import (
     AuthorizationSafeReranker,
     RerankedChunk,
     Reranker,

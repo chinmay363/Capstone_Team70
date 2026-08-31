@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from hp_rag.domain.models import Document, DocumentChunk
+from hp_rag.core.models import Document, DocumentChunk
 
 
 @dataclass(frozen=True, slots=True)

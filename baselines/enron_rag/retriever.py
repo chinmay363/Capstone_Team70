@@ -20,9 +20,8 @@ import numpy as np
 import torch
 from sentence_transformers import SentenceTransformer
 
-import config
-import reranker
-from bm25_index import tokenize
+from baselines.enron_rag import config, reranker
+from baselines.enron_rag.bm25_index import tokenize
 
 
 class EnronRetriever:

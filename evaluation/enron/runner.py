@@ -20,9 +20,9 @@ import time
 from datetime import datetime, timezone
 from hashlib import sha256
 
-import config
-from evaluation import EvaluationResult, EvaluationSuite, rank_metrics
-import scoring
+from baselines.enron_rag import config
+from evaluation.enron.metrics import EvaluationResult, EvaluationSuite, rank_metrics
+from evaluation.enron import scoring
 
 
 def load_split(split: str):
@@ -108,12 +108,12 @@ def run_eval(split: str, n: int, run_name: str, mode: str = None, seed: int = 42
         return content_id_map.get(doc_id, doc_id)
 
     if pipeline_factory is None:
-        from rag_pipeline import RAGPipeline
+        from baselines.enron_rag.rag_pipeline import RAGPipeline
         pipeline_factory = RAGPipeline
     pipeline = pipeline_factory()
     judge = None
     if use_llm_judge:
-        from generator import Judge  # only import/load if explicitly requested
+        from baselines.enron_rag.generator import Judge  # only import/load if explicitly requested
         judge = Judge()
 
     records = []

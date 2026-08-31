@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from typing import Mapping
 
-from hp_rag.domain.models import DecisionEffect, DocumentChunk, Policy, PolicyDecision, User
+from hp_rag.core.models import DecisionEffect, DocumentChunk, Policy, PolicyDecision, User
 from hp_rag.audit import ObservabilityService
-from hp_rag.exceptions import AuthorizationDeniedError, PolicyEvaluationError
-from hp_rag.interfaces.providers import PolicyEngine
+from hp_rag.core.exceptions import AuthorizationDeniedError, PolicyEvaluationError
+from hp_rag.core.protocols import PolicyEngine
 from hp_rag.policy.capabilities import AuthorizationGrant, AuthorizationGrantIssuer
 from hp_rag.policy.information import PolicyInformationPoint
 

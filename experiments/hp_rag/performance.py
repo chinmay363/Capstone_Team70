@@ -23,7 +23,7 @@ from typing import Any, Mapping, Sequence
 from uuid import uuid4
 
 from hp_rag.exceptions import ConfigurationError
-from hp_rag.experiments.workload import WorkloadTelemetry, load_enron_workload, run_real_variant
+from experiments.hp_rag.workload import WorkloadTelemetry, load_enron_workload, run_real_variant
 
 
 _PROTECTED_VARIANTS = frozenset({"baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "full_hp_rag"})

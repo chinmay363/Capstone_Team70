@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Mapping
 
-from hp_rag.classification.pii import PIIDetectionAggregator
-from hp_rag.domain.models import (
+from hp_rag.ingestion.classification.pii import PIIDetectionAggregator
+from hp_rag.core.models import (
     DataClassificationResult,
     DocumentChunk,
     PIIStatus,

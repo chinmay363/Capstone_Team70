@@ -9,9 +9,9 @@ from typing import Any
 from urllib import error, request
 from uuid import uuid4
 
-from hp_rag.domain.models import DocumentChunk, Embedding, VectorMetadata, utc_now
-from hp_rag.exceptions import ConfigurationError, ExternalServiceError
-from hp_rag.interfaces.providers import EmbeddingProvider
+from hp_rag.core.models import DocumentChunk, Embedding, VectorMetadata, utc_now
+from hp_rag.core.exceptions import ConfigurationError, ExternalServiceError
+from hp_rag.core.protocols import EmbeddingProvider
 
 
 class OllamaEmbeddingProvider(EmbeddingProvider):

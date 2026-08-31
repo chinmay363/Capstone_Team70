@@ -8,8 +8,8 @@ import subprocess
 from pathlib import Path, PurePosixPath
 from typing import Sequence
 
-from hp_rag.exceptions import ConfigurationError, EncryptionError, ExternalServiceError
-from hp_rag.interfaces.providers import AttributeBasedEncryptionProvider
+from hp_rag.core.exceptions import ConfigurationError, EncryptionError, ExternalServiceError
+from hp_rag.core.protocols import AttributeBasedEncryptionProvider
 
 
 class OpenABEDockerProvider(AttributeBasedEncryptionProvider):

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import re
 
-from hp_rag.domain.models import DocumentChunk
-from hp_rag.exceptions import EncryptionError
+from hp_rag.core.models import DocumentChunk
+from hp_rag.core.exceptions import EncryptionError
 from hp_rag.policy.capabilities import AuthorizationGrant
 
 

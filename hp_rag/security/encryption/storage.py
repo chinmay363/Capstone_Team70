@@ -16,7 +16,7 @@ from typing import Any, Mapping
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-from hp_rag.domain.models import (
+from hp_rag.core.models import (
     ClearanceLevel,
     DataClassificationResult,
     DocumentChunk,
@@ -29,10 +29,10 @@ from hp_rag.domain.models import (
     SensitivityLevel,
 )
 from hp_rag.audit import ObservabilityService
-from hp_rag.exceptions import EncryptionError, ResourceNotFoundError
-from hp_rag.interfaces.providers import AttributeBasedEncryptionProvider
-from hp_rag.kma.service import KeyManagementService
-from hp_rag.encryption.policy_translation import CPABEPolicyTranslator
+from hp_rag.core.exceptions import EncryptionError, ResourceNotFoundError
+from hp_rag.core.protocols import AttributeBasedEncryptionProvider
+from hp_rag.key_management.service import KeyManagementService
+from hp_rag.security.encryption.policy_translation import CPABEPolicyTranslator
 from hp_rag.policy.capabilities import AuthorizationGrant
 
 

@@ -10,14 +10,14 @@ from hp_rag.application import HP_RAGApplication
 from hp_rag.composition import ProtectedRuntimeFactory, RuntimeSecrets
 from hp_rag.config.settings import Settings
 from hp_rag.exceptions import ConfigurationError
-from hp_rag.experiments.ablations import (
+from experiments.hp_rag.ablations import (
     AblationCatalog,
     AblationMetric,
     AblationResultRepository,
     build_recorded_result,
     build_baseline_historical_result,
 )
-from hp_rag.experiments.workload import load_enron_workload
+from experiments.hp_rag.workload import load_enron_workload
 from hp_rag.identity import InMemoryUserRepository
 from hp_rag.kma import InMemoryProtectedKeyRepository
 

@@ -12,9 +12,9 @@ from typing import Mapping, Sequence
 import faiss
 import numpy as np
 
-from hp_rag.domain.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
-from hp_rag.exceptions import ConfigurationError
-from hp_rag.interfaces.providers import VectorIndexProvider
+from hp_rag.core.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
+from hp_rag.core.exceptions import ConfigurationError
+from hp_rag.core.protocols import VectorIndexProvider
 from hp_rag.privacy.protected_embedding import ProtectedEmbedding, ProtectedEmbeddingAttestor
 
 

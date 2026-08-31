@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
 
-from hp_rag.domain.models import (
+from hp_rag.core.models import (
     AuditEvent,
     CandidateChunk,
     DeletionResult,

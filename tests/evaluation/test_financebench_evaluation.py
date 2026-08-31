@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from hp_rag.datasets import FinanceBenchDatasetAdapter
-from hp_rag.experiments import RETRIEVAL_ABLATIONS, FinanceBenchCaseResult, FinanceBenchEvaluator, FinanceBenchRetrievalMode, score_predictions
+from evaluation.financebench import RETRIEVAL_ABLATIONS, FinanceBenchCaseResult, FinanceBenchEvaluator, FinanceBenchRetrievalMode, score_predictions
 
 
 def write_fixture(root: Path) -> None:

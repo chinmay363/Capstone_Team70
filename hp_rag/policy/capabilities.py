@@ -9,8 +9,8 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from hp_rag.domain.models import DocumentChunk, PolicyDecision, User
-from hp_rag.exceptions import AuthorizationDeniedError, ConfigurationError
+from hp_rag.core.models import DocumentChunk, PolicyDecision, User
+from hp_rag.core.exceptions import AuthorizationDeniedError, ConfigurationError
 
 
 @dataclass(frozen=True, slots=True)

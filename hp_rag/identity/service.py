@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Mapping
 
-from hp_rag.domain.models import User
-from hp_rag.exceptions import InactiveUserError
+from hp_rag.core.models import User
+from hp_rag.core.exceptions import InactiveUserError
 from hp_rag.audit import ObservabilityService
 from hp_rag.identity.authentication import HMACTokenCodec, TokenAuthenticationProvider
 from hp_rag.identity.repositories import UserRepository

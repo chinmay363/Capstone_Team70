@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from threading import RLock
 
-from hp_rag.exceptions import DeletionVerificationError
+from hp_rag.core.exceptions import DeletionVerificationError
 
 
 @dataclass(frozen=True, slots=True)

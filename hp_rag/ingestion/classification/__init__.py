@@ -1,13 +1,13 @@
 """Chunk-level PII detection and sensitivity classification."""
 
-from hp_rag.classification.pii import (
+from hp_rag.ingestion.classification.pii import (
     DatasetSpecificPIIDetector,
     EntityPIIDetector,
     PIIDetectionAggregator,
     PIIDetector,
     RegexPIIDetector,
 )
-from hp_rag.classification.sensitivity import (
+from hp_rag.ingestion.classification.sensitivity import (
     ChunkClassificationService,
     ClassificationPolicy,
     RuleBasedSensitivityClassifier,
