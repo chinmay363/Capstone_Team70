@@ -1,6 +1,12 @@
 """Dataset-neutral rank fusion used by non-private baseline retrievers."""
 
 from collections.abc import Sequence
+import re
+
+
+def tokenize(text: str) -> list[str]:
+    """Stable lexical tokenization for independent baseline BM25 indexes."""
+    return re.findall(r"[a-z0-9]+", text.lower())
 
 
 def reciprocal_rank_fusion(

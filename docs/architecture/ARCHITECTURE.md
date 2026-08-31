@@ -21,22 +21,20 @@ plaintext chunk -> Ollama embedding -> OpenDP -> attested protected embedding
 
 ## Dataset-agnostic baseline plane
 
-`baselines/common/` owns the non-private query → retrieval → generation
-orchestration and rank-fusion helper. `baselines/enron/` supplies only Enron
-parsing/configuration and its historical retriever/generator; `baselines/financebench/`
-supplies only FinanceBench evidence/question adaptation and the runner that
-emits baseline prediction artifacts. `evaluation/enron/` invokes the Enron
-baseline pipeline; `evaluation/financebench/` scores artifacts emitted by the
-FinanceBench baseline runner or by HP-RAG, without importing protected runtime
-components. Neither baseline path uses OpenABE, IAM, PIP/PDP/PEP, KMA, OpenDP,
-CKKS, PPRG, or MinIO. The Enron adapter retains the historical local
-FAISS/BM25 retrieval and Ollama generation configuration. FinanceBench retains
-its evidence-page and question parsing while its runner accepts the same
-plaintext pipeline contracts. Baseline evaluation and result analysis are
-standalone, with immutable result artifacts, a configuration/sample
-fingerprint, retrieval metrics, answer metrics, and latency metrics. This
-preserves the baseline as a non-private experimental control rather than
-presenting it as a reduced HP-RAG path.
+`baselines/common/` owns non-private records, pipeline contracts, rank fusion,
+cross-encoder abstraction, and evidence-bound deterministic arithmetic.
+`baselines/enron/` retains the historical Enron retriever/generator.
+`baselines/financebench/` owns FinanceBench evidence/PDF parsing, chunking,
+FAISS/BM25 index artifacts, dense/BM25/hybrid retrieval, optional plaintext
+reranking, Ollama generation, and prediction artifacts. Its global and
+benchmark-linked document-scoped modes are explicit configuration choices.
+`evaluation/enron/` invokes the Enron baseline; `evaluation/financebench/`
+scores artifacts but owns no retrieval or generation implementation. Neither
+baseline path uses OpenABE, IAM, PIP/PDP/PEP, KMA, OpenDP, CKKS, PPRG, or
+MinIO. Baseline evaluation and result analysis remain standalone with
+configuration fingerprints, retrieval metrics, answer metrics, and latency
+metrics. This preserves the baseline as a non-private experimental control,
+not a reduced HP-RAG path.
 
 ## Ablation experiment isolation
 

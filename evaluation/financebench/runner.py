@@ -133,6 +133,10 @@ def score_predictions(
 ) -> FinanceBenchEvaluationResult:
     """Score an externally run baseline or HP-RAG prediction artifact safely."""
 
+    artifact_predictions = predictions.get("predictions")
+    if isinstance(artifact_predictions, Mapping):
+        predictions = artifact_predictions
+
     def runner(question: FinanceBenchQuestion, _scope: RetrievalScope | None) -> FinanceBenchCaseResult:
         value = predictions.get(question.question_id)
         if not isinstance(value, Mapping):

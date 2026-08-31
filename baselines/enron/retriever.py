@@ -21,8 +21,7 @@ import torch
 from sentence_transformers import SentenceTransformer
 
 from baselines.enron import config, reranker
-from baselines.enron.bm25_index import tokenize
-from baselines.common.retrieval import reciprocal_rank_fusion
+from baselines.common.retrieval import reciprocal_rank_fusion, tokenize
 
 
 class EnronRetriever:

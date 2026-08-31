@@ -62,18 +62,42 @@ count without creating an index:
 python -c "from pathlib import Path; from baselines.financebench import FinanceBenchAdapter; a=FinanceBenchAdapter(Path('data/financebench')); print(sum(1 for _ in a.iter_documents())); print(sum(1 for _ in a.iter_questions()))"
 ```
 
-Score a completed baseline or HP-RAG prediction artifact. The prediction JSON
-must map a FinanceBench ID to `answer`, `retrieved_document_ids`, and optional
-non-negative timing fields; it stays outside the emitted metrics artifact.
+The independent plaintext baseline builds and persists a normalized-chunk
+FAISS index plus a BM25 index under `index/financebench_baseline/` by default.
+It supports dense-only, BM25-only, and hybrid RRF retrieval, with explicit
+global or benchmark-linked document-scoped modes. It optionally reranks
+plaintext chunks with a local cross-encoder and uses Ollama to generate a
+grounded answer. This baseline has no OpenABE, IAM, PIP/PDP/PEP, KMA, OpenDP,
+CKKS, PPRG, or protected-storage dependency.
+
+Build the indexes without running generation, then produce a small smoke
+artifact, an optimized document-scoped artifact, or the full public artifact:
 
 ```powershell
-python -m evaluation.financebench.runner --dataset-path data/financebench --predictions var/financebench/predictions.json --mode global_retrieval --output var/financebench/global_metrics.json --max-questions 25
-python -m evaluation.financebench.runner --dataset-path data/financebench --predictions var/financebench/predictions.json --mode document_scoped_retrieval --output var/financebench/document_scoped_metrics.json --max-questions 25
+python -m baselines.financebench.runner --dataset-path data/financebench --build-only
+python -m baselines.financebench.runner --dataset-path data/financebench --limit 10 --output results/financebench_smoke.json
+python -m baselines.financebench.runner --dataset-path data/financebench --retrieval-mode document_scoped_retrieval --reranker --calculator --output results/financebench_scoped.json
+python -m baselines.financebench.runner --dataset-path data/financebench --output results/financebench_all.json
 ```
 
-To create a baseline prediction artifact, use
-`baselines.financebench.run_questions(...)` with a caller-composed plaintext
-retriever and generator; the evaluation commands above then score that artifact.
+Each baseline artifact is an envelope with dataset/configuration metadata and
+a `predictions` map. Each prediction includes question/source IDs, answer,
+retrieved chunk IDs, citation metadata, retrieval mode, model, timings, and a
+non-private configuration summary. It intentionally excludes HP-RAG security
+fields. The evaluator also accepts the older direct prediction map format.
+
+Score a completed baseline or HP-RAG prediction artifact. The evaluator reads
+the prediction map/envelope and emits only metrics, question IDs, ranks, and
+latencies; it does not implement retrieval or generation.
+
+```powershell
+python -m evaluation.financebench.runner --dataset-path data/financebench --predictions results/financebench_all.json --mode global_retrieval --output results/financebench_global_metrics.json --max-questions 25
+python -m evaluation.financebench.runner --dataset-path data/financebench --predictions results/financebench_scoped.json --mode document_scoped_retrieval --output results/financebench_scoped_metrics.json --max-questions 25
+```
+
+`baselines.financebench.runner` composes its own plaintext adapter, retriever,
+generator, and optional calculator; callers do not need to inject providers for
+normal runs. Dependency injection remains available only for tests.
 For protected ingestion, explicitly compose the existing real-provider runtime,
 then pass `hp_rag.datasets.FinanceBenchDatasetAdapter(Path('data/financebench'), source_mode='evidence')`
 and `runtime.continual_learning` to `DatasetIngestionRunner().ingest(...)`.

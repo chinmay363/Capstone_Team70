@@ -50,6 +50,13 @@ The existing `enron_rag` implementation remains the non-private comparison
 baseline. Its retrieval and generation behavior is not part of the HP-RAG
 privacy path.
 
+`baselines.financebench` is a second independent plaintext comparator. It
+builds local FAISS/BM25 artifacts, performs dense/BM25/hybrid retrieval with
+an explicit global or document-scoped mode, optionally reranks plaintext
+chunks, and generates grounded answers through local Ollama. It remains
+separate from scoring-only `evaluation.financebench` and from the protected
+HP-RAG runtime.
+
 Its independent verification commands are:
 
 ```powershell

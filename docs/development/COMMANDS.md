@@ -36,11 +36,22 @@ python -m experiments.hp_rag.ablations run-real --variant full_hp_rag --sample-s
 
 ## FinanceBench
 
-The FinanceBench baseline adapter/runner is available as
-`baselines.financebench`, and `evaluation.financebench` scores the prediction
-artifact it emits. `hp_rag.datasets.FinanceBenchDatasetAdapter` remains the
-separate protected-runtime ingestion adapter. Both paths use the same
-evaluation input format; neither silently substitutes providers.
+Build reusable plaintext FAISS and BM25 artifacts (written under the ignored
+`index/financebench_baseline/` location), then run a bounded or full public
+subset. The default is hybrid retrieval; add `--reranker` and `--calculator`
+for the optimized plaintext configuration when the local models are available.
+
+```powershell
+python -m baselines.financebench.runner --dataset-path data/financebench --build-only
+python -m baselines.financebench.runner --dataset-path data/financebench --limit 10 --output results/financebench_smoke.json
+python -m baselines.financebench.runner --dataset-path data/financebench --retrieval-mode document_scoped_retrieval --reranker --calculator --output results/financebench_scoped.json
+python -m baselines.financebench.runner --dataset-path data/financebench --output results/financebench_all.json
+python -m evaluation.financebench.runner --dataset-path data/financebench --predictions results/financebench_all.json --mode global_retrieval --output results/financebench_all_metrics.json
+```
+
+`evaluation.financebench` remains scoring-only. The protected
+`hp_rag.datasets.FinanceBenchDatasetAdapter` remains a separate ingestion
+adapter and is never imported by the plaintext baseline.
 
 ## External provider integrations
 

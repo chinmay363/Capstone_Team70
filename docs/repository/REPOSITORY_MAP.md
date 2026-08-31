@@ -2,9 +2,12 @@
 
 ## Top-level directories
 
-- `baselines/` contains a dataset-neutral plaintext pipeline in `common/`,
-  with isolated `enron/` and `financebench/` adapters/configurations. Neither
-  baseline depends on HP-RAG security, privacy, policy, KMA, or storage.
+- `baselines/` contains a dataset-neutral plaintext layer in `common/`, with
+  isolated `enron/` and `financebench/` implementations. FinanceBench owns its
+  own evidence/PDF adaptation, chunking, FAISS/BM25 index artifacts, hybrid
+  retrieval, optional plaintext reranking, Ollama generation, and prediction
+  artifacts. Neither baseline depends on HP-RAG security, privacy, policy, KMA,
+  or protected storage.
 - `hp_rag/` is the protected application. Its tree separates core types,
   ingestion, datasets, retrieval, generation, identity, policy, key management,
   security, privacy, audit, lifecycle, orchestration, API, and configuration.

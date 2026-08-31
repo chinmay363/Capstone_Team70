@@ -14,15 +14,11 @@ with dense search via Reciprocal Rank Fusion.
 
 import json
 import pickle
-import re
 
 from rank_bm25 import BM25Okapi
 
 from baselines.enron import config
-
-
-def tokenize(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9]+", text.lower())
+from baselines.common.retrieval import tokenize
 
 
 def build_bm25_index():
