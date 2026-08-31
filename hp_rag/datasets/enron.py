@@ -7,9 +7,9 @@ import re
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-from hp_rag.domain.models import DeletionResult, Document, DocumentChunk
-from hp_rag.exceptions import DatasetError
-from hp_rag.interfaces.providers import DatasetAdapter
+from hp_rag.core.models import DeletionResult, Document, DocumentChunk
+from hp_rag.core.exceptions import DatasetError
+from hp_rag.core.protocols import DatasetAdapter
 
 
 class EnronAdapter(DatasetAdapter):

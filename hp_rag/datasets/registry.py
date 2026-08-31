@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 
-from hp_rag.exceptions import DatasetError
-from hp_rag.interfaces.providers import DatasetAdapter
+from hp_rag.core.exceptions import DatasetError
+from hp_rag.core.protocols import DatasetAdapter
 
 DatasetAdapterFactory = Callable[[Path], DatasetAdapter]
 

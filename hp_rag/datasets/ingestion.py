@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 
-from hp_rag.interfaces.providers import DatasetAdapter
+from hp_rag.core.protocols import DatasetAdapter
 
 
 @dataclass(frozen=True, slots=True)

@@ -8,9 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Mapping
 
-from hp_rag.domain.models import Document, DocumentChunk, MetadataPredicate, RetrievalScope
-from hp_rag.exceptions import DatasetError
-from hp_rag.interfaces.providers import DatasetAdapter
+from hp_rag.core.models import Document, DocumentChunk, MetadataPredicate, RetrievalScope
+from hp_rag.core.exceptions import DatasetError
+from hp_rag.core.protocols import DatasetAdapter
 
 
 @dataclass(frozen=True, slots=True)
