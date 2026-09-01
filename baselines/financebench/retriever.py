@@ -72,8 +72,14 @@ class FinanceBenchRetriever:
         if any(not path.is_file() for path in required):
             raise FileNotFoundError("FinanceBench baseline index is incomplete; run the baseline runner with --build-index.")
         manifest = json.loads(self.configuration.manifest_path.read_text(encoding="utf-8"))
-        if manifest.get("embedding_provider") != self._embedder().provider_name or manifest.get("embedding_model") != self.configuration.embedding_model: raise ValueError("FinanceBench index embedding provider/model is incompatible; rebuild the index.")
+        if manifest.get("embedding_provider") != self._embedder().provider_name:
+            raise ValueError("FinanceBench index embedding provider is incompatible; rebuild the index.")
+        if manifest.get("embedding_model") != self.configuration.embedding_model:
+            raise ValueError("FinanceBench index embedding model is incompatible; rebuild the index.")
         self._index = self._faiss_module().read_index(str(self.configuration.faiss_index_path))
+        dimension = manifest.get("embedding_dimension")
+        if not isinstance(dimension, int) or dimension <= 0 or getattr(self._index, "d", None) != dimension:
+            raise ValueError("FinanceBench index embedding dimension is incompatible; rebuild the index.")
         with self.configuration.bm25_index_path.open("rb") as handle:
             self._bm25 = pickle.load(handle)
         data = json.loads(self.configuration.metadata_path.read_text(encoding="utf-8"))

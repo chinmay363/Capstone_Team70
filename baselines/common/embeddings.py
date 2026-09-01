@@ -5,6 +5,14 @@ from typing import Protocol, Sequence
 from urllib import error, request
 import numpy as np
 
+
+class OllamaEmbeddingPreflightError(RuntimeError):
+    """A precise, fail-closed Ollama embedding readiness failure."""
+
+    def __init__(self, reason: str, detail: str) -> None:
+        self.reason = reason
+        super().__init__(f"{reason}: {detail}")
+
 class EmbeddingProvider(Protocol):
     provider_name: str
     model_name: str
@@ -39,13 +47,57 @@ class OllamaEmbeddingProvider:
         try:
             with request.urlopen(request.Request(self.base_url + "/api/embed", data=body, headers={"Content-Type":"application/json"}, method="POST"), timeout=self.timeout_seconds) as response:
                 value = json.loads(response.read().decode())
-        except (error.URLError, error.HTTPError, TimeoutError, OSError, ValueError, json.JSONDecodeError) as exc:
-            raise RuntimeError("Ollama embedding service is unavailable or returned invalid data.") from exc
+        except error.HTTPError as exc:
+            if exc.code == 404:
+                raise OllamaEmbeddingPreflightError("EMBEDDING_MODEL_UNAVAILABLE", f"Ollama model '{self.model_name}' is unavailable at {self.base_url}.") from exc
+            raise OllamaEmbeddingPreflightError("EMBEDDING_ENDPOINT_INVALID_RESPONSE", f"Ollama /api/embed returned HTTP {exc.code} for model '{self.model_name}'.") from exc
+        except (error.URLError, TimeoutError, OSError) as exc:
+            raise OllamaEmbeddingPreflightError("OLLAMA_UNREACHABLE", f"Ollama embedding service is unreachable at {self.base_url}.") from exc
+        except (ValueError, json.JSONDecodeError) as exc:
+            raise OllamaEmbeddingPreflightError("EMBEDDING_ENDPOINT_INVALID_RESPONSE", "Ollama /api/embed returned non-JSON data.") from exc
         vectors = value.get("embeddings") if isinstance(value, dict) else None
-        if not isinstance(vectors, list) or len(vectors) != len(texts): raise RuntimeError("Ollama returned an invalid embedding batch.")
-        result = np.asarray(vectors, dtype="float32")
-        if result.ndim != 2 or result.shape[1] == 0 or not np.isfinite(result).all(): raise RuntimeError("Ollama returned invalid embedding vectors.")
+        if not isinstance(vectors, list) or len(vectors) != len(texts):
+            raise OllamaEmbeddingPreflightError("EMBEDDING_ENDPOINT_INVALID_RESPONSE", "Ollama /api/embed returned an invalid embedding batch.")
+        try:
+            result = np.asarray(vectors, dtype="float32")
+        except (TypeError, ValueError) as exc:
+            raise OllamaEmbeddingPreflightError("EMBEDDING_ENDPOINT_INVALID_RESPONSE", "Ollama /api/embed returned non-numeric embeddings.") from exc
+        if result.ndim != 2 or result.shape[1] == 0 or not np.isfinite(result).all():
+            raise OllamaEmbeddingPreflightError("EMBEDDING_DIMENSION_INVALID", "Ollama /api/embed returned invalid embedding vectors.")
         return result
+
+
+def preflight_ollama_embedding(
+    model_name: str,
+    *,
+    base_url: str = "http://127.0.0.1:11434",
+    timeout_seconds: float = 15.0,
+) -> int:
+    """Verify an installed model can produce one numeric embedding vector."""
+    provider = OllamaEmbeddingProvider(model_name, base_url, timeout_seconds, batch_size=1)
+    try:
+        with request.urlopen(provider.base_url + "/api/tags", timeout=timeout_seconds) as response:
+            tags = json.loads(response.read().decode())
+    except error.HTTPError as exc:
+        raise OllamaEmbeddingPreflightError("OLLAMA_UNREACHABLE", f"Ollama model registry at {provider.base_url} returned HTTP {exc.code}.") from exc
+    except (error.URLError, TimeoutError, OSError) as exc:
+        raise OllamaEmbeddingPreflightError("OLLAMA_UNREACHABLE", f"Ollama model registry is unreachable at {provider.base_url}.") from exc
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise OllamaEmbeddingPreflightError("EMBEDDING_ENDPOINT_INVALID_RESPONSE", "Ollama /api/tags returned non-JSON data.") from exc
+    models = tags.get("models") if isinstance(tags, dict) else None
+    names = {
+        item.get("name") or item.get("model")
+        for item in models
+        if isinstance(item, dict) and isinstance(item.get("name") or item.get("model"), str)
+    } if isinstance(models, list) else None
+    if names is None:
+        raise OllamaEmbeddingPreflightError("EMBEDDING_ENDPOINT_INVALID_RESPONSE", "Ollama /api/tags returned an invalid model list.")
+    if provider.model_name not in names:
+        raise OllamaEmbeddingPreflightError("EMBEDDING_MODEL_UNAVAILABLE", f"Install Ollama embedding model '{provider.model_name}' before building or querying this index.")
+    vector = provider.embed_query("stagewise embedding preflight")
+    if vector.shape != (1, vector.shape[1]) or vector.shape[1] <= 0:
+        raise OllamaEmbeddingPreflightError("EMBEDDING_DIMENSION_INVALID", "Ollama returned an invalid embedding dimension.")
+    return int(vector.shape[1])
 
 
 def create_embedding_provider(

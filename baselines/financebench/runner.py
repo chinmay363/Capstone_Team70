@@ -76,6 +76,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--embedding-provider", choices=("local_huggingface", "ollama"))
     parser.add_argument("--embedding-model")
     parser.add_argument("--ollama-base-url")
+    parser.add_argument("--embedding-batch-size", type=int)
     parser.add_argument("--dense-k", type=int)
     parser.add_argument("--lexical-k", type=int)
     parser.add_argument("--fused-k", type=int)
@@ -96,6 +97,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         embedding_provider=args.embedding_provider or base.embedding_provider,
         embedding_model=args.embedding_model or base.embedding_model,
         ollama_base_url=args.ollama_base_url or base.ollama_base_url,
+        embedding_batch_size=args.embedding_batch_size or base.embedding_batch_size,
         dense_k=args.dense_k or base.dense_k,
         lexical_k=args.lexical_k or base.lexical_k,
         fused_k=args.fused_k or base.fused_k,

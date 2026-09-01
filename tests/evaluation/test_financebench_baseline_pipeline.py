@@ -41,7 +41,7 @@ class FakeModel:
 
 class FakeIndex:
     def __init__(self, dimension):
-        self.dimension, self.vectors, self.ntotal = dimension, np.empty((0, dimension), dtype="float32"), 0
+        self.dimension, self.d, self.vectors, self.ntotal = dimension, dimension, np.empty((0, dimension), dtype="float32"), 0
 
     def add(self, vectors):
         self.vectors, self.ntotal = np.asarray(vectors), len(vectors)
@@ -97,6 +97,13 @@ def test_retriever_build_loads_dense_bm25_hybrid_and_applies_document_scope(tmp_
     loaded = FinanceBenchRetriever(config, embedding_model=FakeModel(), faiss_module=FakeFaiss)
     loaded.load()
     assert loaded.retrieve("What was cash?")[0]["metadata"]["source_document_id"] == "Beta_2023_10K"
+    manifest = json.loads(config.manifest_path.read_text(encoding="utf-8")); manifest["embedding_dimension"] = 3
+    config.manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+    try:
+        FinanceBenchRetriever(config, embedding_model=FakeModel(), faiss_module=FakeFaiss).load()
+        assert False, "index dimension mismatch must fail before query embedding"
+    except ValueError as exc:
+        assert "dimension" in str(exc)
 
 
 def test_plaintext_reranker_generator_calculator_and_pipeline_artifact(tmp_path: Path) -> None:

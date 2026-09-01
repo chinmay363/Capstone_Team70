@@ -43,6 +43,7 @@ class FinanceBenchBaselineConfig:
     def __post_init__(self) -> None:
         if self.embedding_provider not in {"local_huggingface", "ollama"}: raise ValueError("FinanceBench embedding provider is invalid.")
         if self.embedding_timeout_seconds <= 0: raise ValueError("FinanceBench embedding timeout must be positive.")
+        if self.embedding_batch_size <= 0: raise ValueError("FinanceBench embedding batch size must be positive.")
         if self.retrieval_backend not in {"dense", "bm25", "hybrid"}:
             raise ValueError("FinanceBench retrieval backend must be dense, bm25, or hybrid.")
         if self.retrieval_mode not in {"global_retrieval", "document_scoped_retrieval"}:
@@ -85,6 +86,7 @@ def from_environment() -> FinanceBenchBaselineConfig:
         embedding_provider=get("FINANCEBENCH_BASELINE_EMBEDDING_PROVIDER", "local_huggingface"),
         ollama_base_url=get("FINANCEBENCH_BASELINE_OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
         embedding_timeout_seconds=float(get("FINANCEBENCH_BASELINE_EMBEDDING_TIMEOUT", "120")),
+        embedding_batch_size=int(get("FINANCEBENCH_BASELINE_EMBEDDING_BATCH_SIZE", "16")),
         generator_model=get("FINANCEBENCH_BASELINE_MODEL", "qwen2.5:7b-instruct"),
         retrieval_backend=get("FINANCEBENCH_BASELINE_RETRIEVER", "hybrid"),
         retrieval_mode=get("FINANCEBENCH_BASELINE_RETRIEVAL_MODE", "global_retrieval"),

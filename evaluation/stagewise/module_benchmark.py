@@ -23,10 +23,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         path = _write(output, {**base, "status": "NOT_RUN", "reason": "FULL_EVALUATION_DEFERRED_TO_MORE_POWERFUL_MACHINE", "sample_size": 0, "metrics": {}, "records": []}); refresh_reports(args.output_root); print(path); return 0
     if args.mode == "live":
         if args.input is not None: parser.error("--input is fixture-only; live mode consumes a manifest through a protected adapter")
-        if args.n is None or args.n < 1 or not args.live_adapter: parser.error("live mode requires --n and --live-adapter")
-        module_name, separator, attribute = args.live_adapter.partition(":")
-        if not separator: parser.error("--live-adapter must be module:callable")
-        factory = getattr(importlib.import_module(module_name), attribute)
+        if args.n is None or args.n < 1: parser.error("live mode requires --n")
+        if args.live_adapter:
+            module_name, separator, attribute = args.live_adapter.partition(":")
+            if not separator: parser.error("--live-adapter must be module:callable")
+            factory = getattr(importlib.import_module(module_name), attribute)
+        else:
+            from evaluation.stagewise.default_live_adapter import factory
         manifest = build_enron_manifest(args.n, args.seed) if args.dataset == "enron" else build_financebench_manifest(args.n, dataset_path=Path("data/financebench"))
         result = run_live_module(factory(), LiveModuleRequest(args.dataset, args.module, manifest, args.embedding_provider, args.embedding_model, args.ollama_base_url, args.generation_model))
         path = _write(output, {**base, "status": "COMPLETED", "mode": "live", "sample_size": len(result["records"]), "manifest": manifest.as_dict(), **result}); refresh_reports(args.output_root); print(path); return 0

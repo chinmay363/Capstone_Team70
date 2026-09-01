@@ -19,7 +19,7 @@ from typing import Any, Mapping, Sequence
 from baselines.financebench.config import FinanceBenchBaselineConfig
 from baselines.financebench.pipeline import FinanceBenchBaselinePipeline
 from baselines.financebench.runner import prediction_artifact, run_questions
-from baselines.common.embeddings import create_embedding_provider
+from baselines.common.embeddings import preflight_ollama_embedding
 from evaluation.enron import runner as enron_runner
 from evaluation.financebench.runner import FinanceBenchRetrievalMode, score_predictions
 from evaluation.stagewise.manifests import EvaluationManifest, build_enron_manifest, build_financebench_manifest, write_manifest
@@ -107,12 +107,60 @@ def _enron_paths(index_dir: Path) -> dict[str, str]:
     }
 
 
+def _enron_index_build_instructions(index_dir: Path, embedding_provider: str, embedding_model: str, ollama_base_url: str) -> str:
+    """Return setup guidance; stage execution must never build a large index."""
+    return (
+        f"Missing Enron stagewise index artifacts under {index_dir}. Build an index with the same provider/model before rerunning. "
+        f"PowerShell: $env:ENRON_BASELINE_INDEX_DIR = '{index_dir}'; "
+        f"python -m baselines.enron.embed_index --embedding-provider {embedding_provider} "
+        f"--embedding-model '{embedding_model}' --ollama-base-url '{ollama_base_url}'; "
+        "python -m baselines.enron.bm25_index. Use a NEW --output-root; existing BLOCKED stage artifacts are immutable."
+    )
+
+
+def _require_enron_stagewise_index(index_dir: Path, embedding_provider: str, embedding_model: str, ollama_base_url: str) -> None:
+    required = (index_dir / "enron_faiss.bin", index_dir / "enron_metadata.json", index_dir / "enron_bm25.pkl", index_dir / "enron_index_manifest.json")
+    missing = [str(path) for path in required if not path.is_file()]
+    if missing:
+        raise FileNotFoundError(_enron_index_build_instructions(index_dir, embedding_provider, embedding_model, ollama_base_url))
+
+
+def _financebench_index_build_instructions(index_dir: Path, embedding_provider: str, embedding_model: str, ollama_base_url: str, batch_size: int) -> str:
+    """Return build guidance without starting a corpus-wide embedding job."""
+    return (
+        f"Missing FinanceBench stagewise index artifacts under {index_dir}. Build an index with the same provider/model before rerunning. "
+        f"PowerShell: python -m baselines.financebench.runner --dataset-path 'data/financebench' --index-dir '{index_dir}' "
+        f"--embedding-provider {embedding_provider} --embedding-model '{embedding_model}' --ollama-base-url '{ollama_base_url}' "
+        f"--embedding-batch-size {batch_size} --build-only. Use a NEW --output-root; existing BLOCKED stage artifacts are immutable."
+    )
+
+
+def _require_financebench_stagewise_index(index_dir: Path, embedding_provider: str, embedding_model: str, ollama_base_url: str, batch_size: int) -> None:
+    required = (index_dir / "financebench.faiss", index_dir / "financebench_bm25.pkl", index_dir / "financebench_chunks.json", index_dir / "manifest.json")
+    if any(not path.is_file() for path in required):
+        raise FileNotFoundError(_financebench_index_build_instructions(index_dir, embedding_provider, embedding_model, ollama_base_url, batch_size))
+
+
+def _stagewise_openabe_authority_directory() -> str:
+    """Resolve only the evaluation-layer authority directory to an absolute path."""
+    configured = os.environ.get("HP_RAG_OPENABE_AUTHORITY_DIRECTORY", "var/stagewise/openabe")
+    directory = Path(configured).expanduser()
+    resolved = directory.resolve()
+    resolved.mkdir(parents=True, exist_ok=True)
+    return str(resolved)
+
+
+def _stagewise_storage_prefix(dataset: str, stage: Stage, manifest: EvaluationManifest) -> str:
+    return f"stagewise-{dataset}-{stage.value.lower()}-{manifest.manifest_sha256[:12]}"
+
+
 def _run_enron_e0(manifest: EvaluationManifest, output_root: Path, generation_model: str, embedding_provider: str,
                   embedding_model: str, ollama_base_url: str, index_dir: Path | None) -> tuple[dict[str, Any], list[str]]:
     from baselines.enron import config as enron_config
     configured = {name: getattr(enron_config, name) for name in ("LLM_MODEL", "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "OLLAMA_BASE_URL", "RESULTS_DIR", "INDEX_DIR", "FAISS_INDEX_PATH", "METADATA_PATH", "EMBEDDINGS_PATH", "INDEX_MANIFEST_PATH", "BM25_INDEX_PATH", "CONTENT_CLUSTERS_PATH")}
     run_name = f"stagewise_enron_e0_n{len(manifest.question_ids)}_seed{manifest.seed}"
     selected_index = index_dir or Path("index") / "stagewise_enron" / embedding_provider / hashlib.sha256(embedding_model.encode()).hexdigest()[:12]
+    _require_enron_stagewise_index(selected_index, embedding_provider, embedding_model, ollama_base_url)
     try:
         enron_config.LLM_MODEL = generation_model
         enron_config.EMBEDDING_PROVIDER = embedding_provider; enron_config.EMBEDDING_MODEL = embedding_model; enron_config.OLLAMA_BASE_URL = ollama_base_url
@@ -136,9 +184,14 @@ def _run_enron_e0(manifest: EvaluationManifest, output_root: Path, generation_mo
 
 
 def _run_financebench_e0(manifest: EvaluationManifest, output_root: Path, generation_model: str, index_dir: Path,
-                         embedding_provider: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
+                         embedding_provider: str, embedding_model: str, ollama_base_url: str, embedding_batch_size: int) -> tuple[dict[str, Any], list[str]]:
+    dimension = None
+    if embedding_provider == "ollama":
+        dimension = preflight_ollama_embedding(embedding_model, base_url=ollama_base_url)
+    _require_financebench_stagewise_index(index_dir, embedding_provider, embedding_model, ollama_base_url, embedding_batch_size)
     configuration = FinanceBenchBaselineConfig(dataset_path=Path("data/financebench"), index_dir=index_dir, generator_model=generation_model,
-                                               embedding_provider=embedding_provider, embedding_model=embedding_model, ollama_base_url=ollama_base_url)
+                                               embedding_provider=embedding_provider, embedding_model=embedding_model, ollama_base_url=ollama_base_url,
+                                               embedding_batch_size=embedding_batch_size)
     from baselines.financebench.adapter import FinanceBenchAdapter
     adapter = FinanceBenchAdapter(configuration.dataset_path, configuration.source_mode)
     pipeline = FinanceBenchBaselinePipeline(configuration, adapter=adapter); pipeline.prepare()
@@ -150,7 +203,10 @@ def _run_financebench_e0(manifest: EvaluationManifest, output_root: Path, genera
     score_path = output_root / "financebench" / "E0_metrics.json"; score_path.write_text(json.dumps(result.as_dict(), indent=2, sort_keys=True), encoding="utf-8")
     metrics = _reserved_metrics(Stage.E0, status="NOT_MEASURED", reason="Not emitted by the independent FinanceBench baseline.")
     for name, value in result.metrics.items(): metrics[name] = _metric(value, _METRIC_UNITS.get(name, "ratio"), "AVAILABLE")
-    configuration_summary = configuration.summary() | {"embedding_dimension": json.loads(configuration.manifest_path.read_text(encoding="utf-8")).get("embedding_dimension"), "generator_provider": "ollama", "ollama_base_url": ollama_base_url, "bm25_enabled": True, "fusion_method": "reciprocal_rank_fusion", "reranker_model": configuration.reranker_model if configuration.reranker_enabled else None}
+    index_dimension = json.loads(configuration.manifest_path.read_text(encoding="utf-8")).get("embedding_dimension")
+    if dimension is not None and index_dimension != dimension:
+        raise ValueError("FinanceBench index embedding dimension is incompatible with the configured Ollama model; rebuild the index.")
+    configuration_summary = configuration.summary() | {"embedding_dimension": index_dimension, "generator_provider": "ollama", "ollama_base_url": ollama_base_url, "bm25_enabled": True, "fusion_method": "reciprocal_rank_fusion", "reranker_model": configuration.reranker_model if configuration.reranker_enabled else None}
     return _base_artifact("financebench", Stage.E0, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration=configuration_summary, source_artifacts=[str(prediction_path), str(score_path)], failures={"count": 0, "rate": 0.0}), [str(prediction_path), str(score_path)]
 
 
@@ -175,7 +231,10 @@ def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, out
     else:
         from experiments.hp_rag.financebench_workload import load_financebench_workload_for_question_ids
         workload, version = load_financebench_workload_for_question_ids(Path("data/financebench"), manifest.question_ids), "financebench_evidence"
-    result = run_real_variant(variants[stage], workload, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model if stage in {Stage.E4, Stage.E5} else None, minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=os.environ.get("HP_RAG_OPENABE_AUTHORITY_DIRECTORY", "var/stagewise/openabe"), top_k=5, storage_prefix="stagewise", dataset=dataset, dataset_version=version)
+    authority_directory = _stagewise_openabe_authority_directory()
+    print(f"Stagewise OpenABE authority directory: {authority_directory}")
+    storage_prefix = _stagewise_storage_prefix(dataset, stage, manifest)
+    result = run_real_variant(variants[stage], workload, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model if stage in {Stage.E4, Stage.E5} else None, minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=authority_directory, top_k=5, storage_prefix=storage_prefix, dataset=dataset, dataset_version=version)
     source = output_root / dataset / f"{stage.value}_provider_measurements.json"; source.parent.mkdir(parents=True, exist_ok=True); source.write_text(json.dumps(result.as_dict(), indent=2, sort_keys=True), encoding="utf-8")
     metrics = _reserved_metrics(stage, status="NOT_MEASURED", reason="The existing provider adapter did not emit this metric.")
     aliases = {"retrieval_latency": "retrieval_latency_seconds", "generation_latency": "generation_latency_seconds", "end_to_end_latency": "end_to_end_latency_seconds", "he_latency": "ckks_refinement_latency_seconds", "privacy_budget_consumption": "dp_privacy_budget_consumed"}
@@ -183,10 +242,10 @@ def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, out
         name = aliases.get(item["metric_name"], item["metric_name"])
         if name in metrics: metrics[name] = _metric(item["metric_value"], item["unit"], item["status"], item.get("notes"))
     dimension = next((item["metric_value"] for item in result.as_dict()["metrics"] if item["metric_name"] == "embedding_dimension"), None)
-    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "top_k": 5, "chunking": "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
+    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "openabe_authority_directory": authority_directory, "top_k": 5, "chunking": "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
 
 
-def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None) -> Path:
+def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None, embedding_batch_size: int = 16) -> Path:
     if dataset == "enron": manifest = build_enron_manifest(n, seed)
     elif dataset == "financebench": manifest = build_financebench_manifest(n, dataset_path=Path("data/financebench"))
     else: raise ValueError("dataset must be enron or financebench")
@@ -200,7 +259,7 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
     elif stage is Stage.E0:
         try:
             if not selected_model: raise RuntimeError("An Ollama embedding model is required; pass --embedding-model or set HP_RAG_EMBEDDING_MODEL.")
-            artifact, _sources = _run_enron_e0(manifest, output_root, generation_model, embedding_provider, selected_model, selected_url, index_dir) if dataset == "enron" else _run_financebench_e0(manifest, output_root, generation_model, index_dir or Path(f"index/financebench_stagewise_n{n}"), embedding_provider, selected_model, selected_url)
+            artifact, _sources = _run_enron_e0(manifest, output_root, generation_model, embedding_provider, selected_model, selected_url, index_dir) if dataset == "enron" else _run_financebench_e0(manifest, output_root, generation_model, index_dir or Path("index") / "stagewise_financebench" / embedding_provider / hashlib.sha256(selected_model.encode()).hexdigest()[:12], embedding_provider, selected_model, selected_url, embedding_batch_size)
         except Exception as exc:
             artifact = _blocked(dataset, stage, manifest, f"Plaintext baseline was not run successfully: {type(exc).__name__}: {exc}", selected_configuration)
     elif stage is not Stage.E0 and run_protected:
@@ -224,11 +283,12 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run an isolated, cumulative HP-RAG evaluation stage.")
     parser.add_argument("--dataset", required=True, choices=("enron", "financebench")); parser.add_argument("--stage", choices=[stage.value for stage in Stage]); parser.add_argument("--all-stages", action="store_true")
-    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the existing real-provider workload after provider preflight."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
+    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--embedding-batch-size", type=int, default=16); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the existing real-provider workload after provider preflight."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
     args = parser.parse_args(argv)
     if args.all_stages == (args.stage is not None): parser.error("Specify exactly one of --stage or --all-stages.")
     stages = tuple(Stage) if args.all_stages else (Stage(args.stage),)
-    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url))
+    if args.embedding_batch_size <= 0: parser.error("--embedding-batch-size must be positive.")
+    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url, args.embedding_batch_size))
     return 0
 
 

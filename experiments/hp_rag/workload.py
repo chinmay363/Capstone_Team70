@@ -72,6 +72,20 @@ class WorkloadTelemetry:
         self.quantities[name] = float(value)
 
 
+def unique_workload_documents(workload: Sequence[WorkloadItem]) -> tuple[Document, ...]:
+    """Return each protected document once while retaining every query item."""
+    documents: dict[tuple[str, str, int], Document] = {}
+    for item in workload:
+        document = item.document
+        identity = (document.dataset, document.document_id, document.version)
+        existing = documents.get(identity)
+        if existing is None:
+            documents[identity] = document
+        elif existing != document:
+            raise ConfigurationError("Repeated workload document identity has conflicting protected content.")
+    return tuple(documents.values())
+
+
 class _TimedResponsePrivacy:
     """Experiment-only delegate that times the existing PPRG implementation."""
 
@@ -192,7 +206,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     if telemetry is not None:
         telemetry.current_stage = "ingestion_chunk_processing"
     ingestion_started = time.perf_counter()
-    prepared = [item for source in workload for item in (_ingestion().prepare_document(source.document),)]
+    prepared = [_ingestion().prepare_document(document) for document in unique_workload_documents(workload)]
     if telemetry is not None:
         telemetry.record_timing("ingestion_chunk_processing", time.perf_counter() - ingestion_started)
     chunks = tuple(chunk for item in prepared for chunk in item.chunks)
