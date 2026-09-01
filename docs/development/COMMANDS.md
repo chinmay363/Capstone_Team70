@@ -10,6 +10,39 @@ python -m pytest -q
 python -m compileall -q hp_rag baselines evaluation experiments tests
 ```
 
+## Software testing metrics
+
+The normal metrics suite is safe for a development machine: real MinIO and
+Ollama tests retain their existing opt-in skips. It measures software-test
+quality only; RAG benchmark metrics remain separate.
+
+```powershell
+$env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'
+python -m pytest -p pytest_cov tests --cov=hp_rag --cov=baselines --cov=evaluation --cov=experiments --cov-branch --cov-report=term-missing --cov-report=html:htmlcov --cov-report=json:coverage.json --cov-report=xml:coverage.xml --junitxml=test-results.xml --durations=20
+python -m evaluation.testing.summarize --coverage coverage.json --junit test-results.xml --output-dir results/testing
+```
+
+Open the HTML report with `Start-Process .\htmlcov\index.html`. For a faster
+run without HTML, omit `--cov-report=html:htmlcov`; `--durations=20` prints the
+20 slowest tests. A future enforcement-only run may add
+`--cov-fail-under=<threshold>`; no threshold is enabled by default.
+
+Real provider integrations remain opt-in:
+
+```powershell
+$env:HP_RAG_OPENABE_IMAGE='hp-rag-openabe-tool:local'
+python -m pytest -q tests/integration/test_openabe_envelope.py
+
+$env:HP_RAG_RUN_MINIO_INTEGRATION='1'
+python -m pytest -q tests/integration/test_minio_integration.py
+
+$env:HP_RAG_RUN_OLLAMA_INTEGRATION='1'
+python -m pytest -q tests/integration/test_ollama_integration.py
+
+$env:HP_RAG_RUN_OLLAMA_GENERATION_INTEGRATION='1'
+python -m pytest -q tests/integration/test_ollama_generation_integration.py
+```
+
 For a real OpenABE check, Docker must contain the local command-tool image:
 
 ```powershell

@@ -23,6 +23,7 @@ from baselines.common.embeddings import preflight_ollama_embedding
 from evaluation.enron import runner as enron_runner
 from evaluation.financebench.runner import FinanceBenchRetrievalMode, score_predictions
 from evaluation.stagewise.manifests import EvaluationManifest, build_enron_manifest, build_financebench_manifest, write_manifest
+from evaluation.stagewise.parity import ExecutionEvidence, attach_metric_comparability, validate_execution
 from evaluation.stagewise.reporting import write_fairness_report, write_reports
 from evaluation.stagewise.stages import Stage, definition_for
 
@@ -38,7 +39,7 @@ _METRIC_UNITS = {
     "legitimate_answer_retention_rate": "ratio", "sensitive_information_leakage_rate": "ratio", "adversarial_extraction_success_rate": "ratio", "blocked_unsafe_response_rate": "ratio", "pprg_false_positive_block_rate": "ratio", "pprg_latency_overhead_seconds": "seconds",
     "audit_event_coverage": "ratio", "audit_chain_verification_success": "ratio", "tamper_detection_rate": "ratio", "audit_logging_latency_overhead_seconds": "seconds", "privacy_budget_events_captured": "ratio",
     "post_deletion_retrieval_rate": "ratio", "post_deletion_decryption_success_rate": "ratio", "stale_index_reference_rate": "ratio", "deletion_latency_seconds": "seconds",
-    "retrieval_latency_seconds": "seconds", "generation_latency_seconds": "seconds", "end_to_end_latency_seconds": "seconds", "latency_end_to_end_mean_s": "seconds", "latency_end_to_end_p95_s": "seconds", "latency_p95_seconds": "seconds", "process_cpu_time": "seconds",
+    "retrieval_latency_seconds": "seconds", "retrieval_search_latency_seconds": "seconds", "authorization_latency_seconds": "seconds", "decryption_latency_seconds": "seconds", "context_reconstruction_latency_seconds": "seconds", "pprg_latency_seconds": "seconds", "audit_latency_seconds": "seconds", "generation_latency_seconds": "seconds", "end_to_end_latency_seconds": "seconds", "latency_end_to_end_mean_s": "seconds", "latency_end_to_end_p95_s": "seconds", "latency_p95_seconds": "seconds", "process_cpu_time": "seconds",
 }
 
 _PROTECTED = frozenset(name for name in _METRIC_UNITS if name.startswith(("authorized_", "unauthorized_", "policy_", "abe_", "encrypted_", "dp_", "embedding_cosine", "ckks_", "plaintext_refinement", "legitimate_", "sensitive_", "adversarial_", "blocked_", "pprg_", "audit_", "tamper_", "privacy_budget_events", "post_deletion", "stale_", "deletion_")))
@@ -75,7 +76,7 @@ def _write_artifact(path: Path, payload: Mapping[str, Any]) -> Path:
     return path
 
 
-def _base_artifact(dataset: str, stage: Stage, manifest: EvaluationManifest, metrics: dict[str, dict[str, Any]], *, run_status: str, reason: str | None, rag_configuration: dict[str, Any], source_artifacts: list[str], failures: dict[str, Any]) -> dict[str, Any]:
+def _base_artifact(dataset: str, stage: Stage, manifest: EvaluationManifest, metrics: dict[str, dict[str, Any]], *, run_status: str, reason: str | None, rag_configuration: dict[str, Any], source_artifacts: list[str], failures: dict[str, Any], execution_evidence: dict[str, Any] | None = None, baseline_type: str | None = None) -> dict[str, Any]:
     definition = definition_for(stage)
     return {
         "schema_version": 1,
@@ -88,6 +89,8 @@ def _base_artifact(dataset: str, stage: Stage, manifest: EvaluationManifest, met
         "experiment_only": definition.experiment_only,
         "provider_requirements": list(definition.provider_requirements),
         "rag_configuration": rag_configuration,
+        "baseline_type": baseline_type or ("independent_historical_baseline" if stage is Stage.E0 else "protected_stagewise"),
+        "execution_evidence": execution_evidence,
         "metrics": metrics,
         "failures": failures,
         "run_status": run_status,
@@ -245,7 +248,32 @@ def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, out
     return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "openabe_authority_directory": authority_directory, "top_k": 5, "chunking": "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
 
 
-def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None, embedding_batch_size: int = 16) -> Path:
+def _run_enron_parity_control(stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
+    """Run the replacement E0--E5 control and refuse mismatched evidence."""
+    from evaluation.stagewise.control_runtime import run_enron_control
+    result = run_enron_control(
+        stage, manifest, data_dir=Path("baselines/enron/data"), ollama_base_url=ollama_base_url,
+        embedding_model=embedding_model, generation_model=generation_model,
+        storage_prefix=_stagewise_storage_prefix("enron", stage, manifest),
+    )
+    validate_execution(stage, result.evidence)
+    metrics = _reserved_metrics(stage, status="NOT_MEASURED", reason="The cumulative executor did not emit this metric.")
+    aliases = {
+        "retrieval_search": "retrieval_search_latency_seconds", "context_reconstruction": "context_reconstruction_latency_seconds",
+        "generation": "generation_latency_seconds", "generation_pprg": "pprg_latency_seconds",
+    }
+    for name, value in result.metrics.items():
+        mapped = aliases.get(name, name)
+        if mapped in metrics:
+            metrics[mapped] = _metric(value, _METRIC_UNITS[mapped], "AVAILABLE")
+    metrics = attach_metric_comparability(stage, metrics, parity_ok=True, generation_active=stage in {Stage.E0, Stage.E4, Stage.E5})
+    source = output_root / "enron" / f"{stage.value}_cumulative_provider_measurements.json"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(json.dumps({"schema_version": 1, "metrics": result.metrics, "execution_evidence": result.evidence.as_dict(), "rag_configuration": result.configuration}, indent=2, sort_keys=True), encoding="utf-8")
+    return _base_artifact("enron", stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration=result.configuration | {"ollama_base_url": ollama_base_url}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}, execution_evidence=result.evidence.as_dict(), baseline_type="stagewise_dense_only_control"), [str(source)]
+
+
+def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None, embedding_batch_size: int = 16, stagewise_control: bool = False) -> Path:
     if dataset == "enron": manifest = build_enron_manifest(n, seed)
     elif dataset == "financebench": manifest = build_financebench_manifest(n, dataset_path=Path("data/financebench"))
     else: raise ValueError("dataset must be enron or financebench")
@@ -256,6 +284,13 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
     selected_configuration = {"embedding_provider": embedding_provider, "embedding_model": selected_model, "embedding_dimension": None, "generator_provider": "ollama", "generator_model": generation_model, "ollama_base_url": selected_url}
     if dry_run:
         artifact = _not_run(dataset, stage, manifest, "FULL_EVALUATION_DEFERRED_TO_MORE_POWERFUL_MACHINE", selected_configuration)
+    elif stagewise_control and dataset == "enron":
+        try:
+            if embedding_provider != "ollama" or not selected_model:
+                raise RuntimeError("The Enron stagewise control requires an explicit Ollama embedding model.")
+            artifact, _sources = _run_enron_parity_control(stage, manifest, output_root, generation_model, selected_model, selected_url)
+        except Exception as exc:
+            artifact = _blocked(dataset, stage, manifest, f"Cumulative stagewise control was not run successfully: {type(exc).__name__}: {exc}", selected_configuration)
     elif stage is Stage.E0:
         try:
             if not selected_model: raise RuntimeError("An Ollama embedding model is required; pass --embedding-model or set HP_RAG_EMBEDDING_MODEL.")
@@ -283,12 +318,12 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run an isolated, cumulative HP-RAG evaluation stage.")
     parser.add_argument("--dataset", required=True, choices=("enron", "financebench")); parser.add_argument("--stage", choices=[stage.value for stage in Stage]); parser.add_argument("--all-stages", action="store_true")
-    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--embedding-batch-size", type=int, default=16); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the existing real-provider workload after provider preflight."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
+    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--embedding-batch-size", type=int, default=16); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the historical real-provider ablation adapter after provider preflight."); parser.add_argument("--stagewise-control", action="store_true", help="Use the cumulative Enron corpus-parity E0--E5 control; it never uses the historical bounded ablation workload."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
     args = parser.parse_args(argv)
     if args.all_stages == (args.stage is not None): parser.error("Specify exactly one of --stage or --all-stages.")
     stages = tuple(Stage) if args.all_stages else (Stage(args.stage),)
     if args.embedding_batch_size <= 0: parser.error("--embedding-batch-size must be positive.")
-    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url, args.embedding_batch_size))
+    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url, args.embedding_batch_size, args.stagewise_control))
     return 0
 
 

@@ -5,3 +5,4 @@ opendp>=0.15,<0.16
 tenseal>=0.3,<0.4
 minio>=7,<8
 pytest>=8,<10
+pytest-cov>=7,<8

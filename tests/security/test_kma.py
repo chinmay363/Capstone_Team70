@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from hp_rag.domain.models import ClearanceLevel, DecisionEffect, DocumentChunk, PolicyDecision, Role, User
-from hp_rag.exceptions import AuthorizationDeniedError, KeyUnavailableError
+from hp_rag.exceptions import AuthorizationDeniedError, KeyManagementError, KeyUnavailableError
 from hp_rag.kma import InMemoryProtectedKeyRepository, KeyManagementService, LocalFileMasterKeyProvider
 from hp_rag.policy import AuthorizationGrantIssuer
 
@@ -85,3 +85,30 @@ def test_revoked_or_destroyed_keys_cannot_be_released(tmp_path: Path, operation:
 
     with pytest.raises(KeyUnavailableError):
         service.release_key(key.metadata.key_id, grant(issuer, chunk))
+
+
+def test_kma_rejects_invalid_lifecycle_inputs_and_reports_missing_status(tmp_path: Path) -> None:
+    service, _, _, issuer = make_service(tmp_path)
+    chunk = make_chunk()
+
+    with pytest.raises(KeyManagementError):
+        service.create_chunk_key(chunk, "")
+    key = service.create_chunk_key(chunk, "policy-1")
+    with pytest.raises(KeyManagementError):
+        service.revoke_key(key.metadata.key_id, "   ")
+    with pytest.raises(KeyManagementError):
+        service.destroy_key(key.metadata.key_id, "")
+    assert service.key_status("unavailable") is None
+
+    wrong_resource = grant(issuer, DocumentChunk("enron", "other", "other:0", 0, "context", access_policy_id="policy-1"))
+    with pytest.raises(AuthorizationDeniedError):
+        service.release_key(key.metadata.key_id, wrong_resource)
+
+
+def test_local_master_key_rejects_tampered_key_material(tmp_path: Path) -> None:
+    path = tmp_path / "kma" / "master.key"
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b"not-a-256-bit-key")
+
+    with pytest.raises(KeyManagementError):
+        LocalFileMasterKeyProvider(path).current_key()

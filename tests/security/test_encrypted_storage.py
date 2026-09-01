@@ -76,7 +76,8 @@ def test_ciphertext_tampering_fails_authenticated_decryption(tmp_path: Path) -> 
         access_policy_id="policy:enron:doc-1:chunk:0:v1",
     )
     record = storage.encrypt_and_store(chunk, grant(issuer, chunk))
-    repository._records[chunk.chunk_id] = replace(record, ciphertext=record.ciphertext[:-1] + b"x")
+    replacement = b"\x00" if record.ciphertext[-1:] != b"\x00" else b"\x01"
+    repository._records[chunk.chunk_id] = replace(record, ciphertext=record.ciphertext[:-1] + replacement)
 
     with pytest.raises(EncryptionError):
         storage.decrypt(chunk.chunk_id, grant(issuer, chunk))

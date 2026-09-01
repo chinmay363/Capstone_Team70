@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from evaluation.stagewise.stages import Stage
+from evaluation.stagewise.parity import fairness_rows
 
 
 PRESENTATION_FIELDS = (
@@ -108,21 +109,22 @@ def write_reports(artifact_paths: Iterable[Path], output_root: Path) -> tuple[Pa
 
 
 def write_fairness_report(artifacts: Iterable[dict[str, Any]], output: Path) -> Path:
-    rows = []
+    rows: list[dict[str, Any]] = []
     by_dataset: dict[str, dict[str, Any]] = {}
-    for artifact in artifacts:
-        if artifact["stage"] == "E0": by_dataset[artifact["dataset"]] = artifact
-    fields = ("embedding_provider", "embedding_model", "embedding_dimension", "generator_provider", "generator_model", "ollama_base_url", "chunking", "retrieval_backend", "dense_k", "lexical_k", "fused_k", "top_k", "bm25_enabled", "fusion_method", "reranker_enabled", "reranker_model", "calculator_enabled", "retrieval_mode")
-    for artifact in artifacts:
-        config = artifact.get("rag_configuration", {})
-        baseline = by_dataset.get(artifact["dataset"])
-        same_questions = baseline is not None and baseline.get("manifest", {}).get("question_ids") == artifact.get("manifest", {}).get("question_ids")
-        rows.append({"dataset": artifact["dataset"], "stage": artifact["stage"], "setting": "manifest_question_ids", "value": artifact.get("manifest", {}).get("manifest_sha256"), "classification": "MATCH" if same_questions else "UNRESOLVED_MISMATCH", "notes": None if same_questions else "Stage does not use the E0 question-ID manifest."})
-        for field in fields:
-            value = config.get(field)
-            baseline_value = baseline.get("rag_configuration", {}).get(field) if baseline else None
-            status = "MATCH" if artifact["stage"] == "E0" or value == baseline_value else "UNRESOLVED_MISMATCH"
-            rows.append({"dataset": artifact["dataset"], "stage": artifact["stage"], "setting": field, "value": value, "classification": status, "notes": None if status == "MATCH" else "Compared with E0; execution adapter did not preserve this baseline setting."})
+    all_artifacts = list(artifacts)
+    for artifact in all_artifacts:
+        # Artifacts written before baseline_type existed are accepted only for
+        # the minimal legacy schema used by unit fixtures. A recorded hybrid
+        # baseline is expressly not the corpus-parity control.
+        legacy_fixture = artifact.get("baseline_type") is None and "retrieval_backend" not in artifact.get("rag_configuration", {})
+        if artifact.get("stage") == "E0" and (artifact.get("baseline_type") == "stagewise_dense_only_control" or legacy_fixture):
+            by_dataset[str(artifact["dataset"])] = artifact
+    for artifact in all_artifacts:
+        baseline = by_dataset.get(str(artifact["dataset"]))
+        if baseline is None:
+            rows.append({"dataset": artifact["dataset"], "stage": artifact["stage"], "setting": "parity_control", "expected": None, "observed": artifact.get("baseline_type"), "classification": "NOT_APPLICABLE", "notes": "This artifact is historical/independent and is intentionally not compared with the corpus-parity control."})
+            continue
+        rows.extend(fairness_rows(baseline, artifact))
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps({"schema_version": 1, "rows": rows}, indent=2, sort_keys=True), encoding="utf-8")
     return output
