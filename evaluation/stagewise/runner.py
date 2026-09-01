@@ -23,7 +23,8 @@ from baselines.common.embeddings import preflight_ollama_embedding
 from evaluation.enron import runner as enron_runner
 from evaluation.financebench.runner import FinanceBenchRetrievalMode, score_predictions
 from evaluation.stagewise.manifests import EvaluationManifest, build_enron_manifest, build_financebench_manifest, write_manifest
-from evaluation.stagewise.parity import ExecutionEvidence, attach_metric_comparability, validate_execution
+from evaluation.stagewise.metric_schema import applies, decorate
+from evaluation.stagewise.parity import ExecutionEvidence, attach_metric_comparability, fairness_rows, validate_execution
 from evaluation.stagewise.reporting import write_fairness_report, write_reports
 from evaluation.stagewise.stages import Stage, definition_for
 
@@ -52,11 +53,10 @@ def _metric(value: float | int | None, unit: str, status: str, notes: str | None
 
 
 def _reserved_metrics(stage: Stage, *, status: str, reason: str) -> dict[str, dict[str, Any]]:
-    definition = definition_for(stage)
     values = {}
     for name, unit in _METRIC_UNITS.items():
-        active = name not in _PROTECTED or any(definition.components.values())
-        values[name] = _metric(None, unit, status if active else "NOT_APPLICABLE", reason if active else "This plaintext condition does not activate the corresponding protected module.")
+        active = applies(name, stage)
+        values[name] = _metric(None, unit, status if active else "NOT_APPLICABLE", reason if active else "This metric does not apply to this stage by design.")
     return values
 
 
@@ -78,6 +78,7 @@ def _write_artifact(path: Path, payload: Mapping[str, Any]) -> Path:
 
 def _base_artifact(dataset: str, stage: Stage, manifest: EvaluationManifest, metrics: dict[str, dict[str, Any]], *, run_status: str, reason: str | None, rag_configuration: dict[str, Any], source_artifacts: list[str], failures: dict[str, Any], execution_evidence: dict[str, Any] | None = None, baseline_type: str | None = None) -> dict[str, Any]:
     definition = definition_for(stage)
+    metrics = {name: decorate(name, stage, metric) for name, metric in metrics.items()}
     return {
         "schema_version": 1,
         "dataset": dataset,
@@ -221,6 +222,28 @@ def _not_run(dataset: str, stage: Stage, manifest: EvaluationManifest, reason: s
     return _base_artifact(dataset, stage, manifest, _reserved_metrics(stage, status="NOT_RUN", reason=reason), run_status="NOT_RUN", reason=reason, rag_configuration=rag_configuration or {}, source_artifacts=[], failures={"count": None, "rate": None, "status": "NOT_RUN"})
 
 
+def _block_fairness_mismatch(artifact: dict[str, Any], output_root: Path) -> dict[str, Any]:
+    """Fail closed only when an existing parity E0 proves a real mismatch."""
+    if artifact.get("stage") == Stage.E0.value or artifact.get("baseline_type") != "stagewise_dense_only_control":
+        return artifact
+    control_path = _artifact_path(output_root, str(artifact["dataset"]), Stage.E0)
+    if not control_path.is_file():
+        return artifact
+    control = json.loads(control_path.read_text(encoding="utf-8"))
+    if control.get("baseline_type") != "stagewise_dense_only_control":
+        return artifact
+    mismatches = [row for row in fairness_rows(control, artifact) if row["classification"] != "MATCH"]
+    if not mismatches:
+        return artifact
+    reason = "Corpus/control fairness mismatch: " + ", ".join(row["setting"] for row in mismatches)
+    for metric in artifact["metrics"].values():
+        if metric.get("comparability") == "DIRECTLY_COMPARABLE":
+            metric.update({"value": None, "status": "BLOCKED", "notes": reason, "comparability": "NOT_COMPARABLE"})
+    artifact["run_status"] = "BLOCKED"; artifact["reason"] = reason
+    artifact["failures"] = {"count": 1, "rate": 1.0, "status": "BLOCKED"}
+    return artifact
+
+
 def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str,
                    embedding_provider: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
     variants = {Stage.E1: "baseline_abe", Stage.E2: "baseline_abe_dp", Stage.E3: "baseline_abe_dp_he", Stage.E4: "baseline_abe_dp_he_pprg", Stage.E5: "full_hp_rag"}
@@ -273,7 +296,29 @@ def _run_enron_parity_control(stage: Stage, manifest: EvaluationManifest, output
     return _base_artifact("enron", stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration=result.configuration | {"ollama_base_url": ollama_base_url}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}, execution_evidence=result.evidence.as_dict(), baseline_type="stagewise_dense_only_control"), [str(source)]
 
 
-def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None, embedding_batch_size: int = 16, stagewise_control: bool = False) -> Path:
+def _run_financebench_parity_control(stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
+    """FinanceBench sibling of the Enron control; PDF pages, never evidence slices."""
+    from evaluation.stagewise.control_runtime import run_financebench_control
+    result = run_financebench_control(
+        stage, manifest, dataset_path=Path("data/financebench"), ollama_base_url=ollama_base_url,
+        embedding_model=embedding_model, generation_model=generation_model,
+        storage_prefix=_stagewise_storage_prefix("financebench", stage, manifest),
+    )
+    validate_execution(stage, result.evidence)
+    metrics = _reserved_metrics(stage, status="NOT_MEASURED", reason="The cumulative executor did not emit this metric.")
+    aliases = {"retrieval_search": "retrieval_search_latency_seconds", "context_reconstruction": "context_reconstruction_latency_seconds", "generation": "generation_latency_seconds", "generation_pprg": "pprg_latency_seconds"}
+    for name, value in result.metrics.items():
+        mapped = aliases.get(name, name)
+        if mapped in metrics:
+            metrics[mapped] = _metric(value, _METRIC_UNITS[mapped], "AVAILABLE")
+    metrics = attach_metric_comparability(stage, metrics, parity_ok=True, generation_active=stage in {Stage.E0, Stage.E4, Stage.E5})
+    source = output_root / "financebench" / f"{stage.value}_cumulative_provider_measurements.json"
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text(json.dumps({"schema_version": 1, "metrics": result.metrics, "execution_evidence": result.evidence.as_dict(), "rag_configuration": result.configuration}, indent=2, sort_keys=True), encoding="utf-8")
+    return _base_artifact("financebench", stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration=result.configuration | {"ollama_base_url": ollama_base_url}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}, execution_evidence=result.evidence.as_dict(), baseline_type="stagewise_dense_only_control"), [str(source)]
+
+
+def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None, embedding_batch_size: int = 16, stagewise_control: bool = False, show_all_metrics: bool = False) -> Path:
     if dataset == "enron": manifest = build_enron_manifest(n, seed)
     elif dataset == "financebench": manifest = build_financebench_manifest(n, dataset_path=Path("data/financebench"))
     else: raise ValueError("dataset must be enron or financebench")
@@ -284,11 +329,12 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
     selected_configuration = {"embedding_provider": embedding_provider, "embedding_model": selected_model, "embedding_dimension": None, "generator_provider": "ollama", "generator_model": generation_model, "ollama_base_url": selected_url}
     if dry_run:
         artifact = _not_run(dataset, stage, manifest, "FULL_EVALUATION_DEFERRED_TO_MORE_POWERFUL_MACHINE", selected_configuration)
-    elif stagewise_control and dataset == "enron":
+    elif stagewise_control:
         try:
             if embedding_provider != "ollama" or not selected_model:
-                raise RuntimeError("The Enron stagewise control requires an explicit Ollama embedding model.")
-            artifact, _sources = _run_enron_parity_control(stage, manifest, output_root, generation_model, selected_model, selected_url)
+                raise RuntimeError("The stagewise parity control requires an explicit Ollama embedding model.")
+            runner = _run_enron_parity_control if dataset == "enron" else _run_financebench_parity_control
+            artifact, _sources = runner(stage, manifest, output_root, generation_model, selected_model, selected_url)
         except Exception as exc:
             artifact = _blocked(dataset, stage, manifest, f"Cumulative stagewise control was not run successfully: {type(exc).__name__}: {exc}", selected_configuration)
     elif stage is Stage.E0:
@@ -308,22 +354,23 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
         elif stage is Stage.E4: adapter = "Isolated E4/PPRG adapter is implemented but requires explicit --run-protected and configured real providers."
         elif not run_protected: adapter = "Protected execution requires explicit --run-protected plus the configured external providers; no production runtime configuration is changed."
         artifact = _blocked(dataset, stage, manifest, adapter, selected_configuration)
+    artifact = _block_fairness_mismatch(artifact, output_root)
     path = _write_artifact(_artifact_path(output_root, dataset, stage), artifact)
     current = list(output_root.glob("enron/E*.json")) + list(output_root.glob("financebench/E*.json"))
     artifacts = [json.loads(item.read_text(encoding="utf-8")) for item in current]
-    write_reports(current, output_root); write_fairness_report(artifacts, output_root / "fairness_report.json")
+    write_reports(current, output_root, show_all_metrics=show_all_metrics); write_fairness_report(artifacts, output_root / "fairness_report.json")
     return path
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run an isolated, cumulative HP-RAG evaluation stage.")
     parser.add_argument("--dataset", required=True, choices=("enron", "financebench")); parser.add_argument("--stage", choices=[stage.value for stage in Stage]); parser.add_argument("--all-stages", action="store_true")
-    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--embedding-batch-size", type=int, default=16); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the historical real-provider ablation adapter after provider preflight."); parser.add_argument("--stagewise-control", action="store_true", help="Use the cumulative Enron corpus-parity E0--E5 control; it never uses the historical bounded ablation workload."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
+    parser.add_argument("--n", required=True, type=int); parser.add_argument("--seed", type=int, default=42); parser.add_argument("--output-root", type=Path, default=Path("results/stagewise")); parser.add_argument("--generation-model", default="llama3.2:1b"); parser.add_argument("--embedding-provider", choices=("ollama", "local_huggingface"), default="ollama"); parser.add_argument("--embedding-model"); parser.add_argument("--ollama-base-url"); parser.add_argument("--embedding-batch-size", type=int, default=16); parser.add_argument("--index-dir", type=Path); parser.add_argument("--run-protected", action="store_true", help="Run the historical real-provider ablation adapter after provider preflight."); parser.add_argument("--stagewise-control", action="store_true", help="Use the cumulative Enron/FinanceBench corpus-parity E0--E5 control; it never uses question-derived provider workloads."); parser.add_argument("--show-all-metrics", action="store_true", help="Include complete machine-schema metrics in the human-facing stage report."); parser.add_argument("--dry-run", action="store_true", help="Write only the deterministic manifest and a NOT_RUN artifact; no model, provider, index, or generation work occurs.")
     args = parser.parse_args(argv)
     if args.all_stages == (args.stage is not None): parser.error("Specify exactly one of --stage or --all-stages.")
     stages = tuple(Stage) if args.all_stages else (Stage(args.stage),)
     if args.embedding_batch_size <= 0: parser.error("--embedding-batch-size must be positive.")
-    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url, args.embedding_batch_size, args.stagewise_control))
+    for stage in stages: print(run_stage(args.dataset, stage, args.n, args.seed, args.output_root, args.generation_model, args.index_dir, args.run_protected, args.dry_run, args.embedding_provider, args.embedding_model, args.ollama_base_url, args.embedding_batch_size, args.stagewise_control, args.show_all_metrics))
     return 0
 
 

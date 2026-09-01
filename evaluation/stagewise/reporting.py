@@ -9,6 +9,7 @@ from typing import Any, Iterable
 
 from evaluation.stagewise.stages import Stage
 from evaluation.stagewise.parity import fairness_rows
+from evaluation.stagewise.metric_schema import primary_metric_names
 
 
 PRESENTATION_FIELDS = (
@@ -78,7 +79,30 @@ def _deltas(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return result
 
 
-def write_reports(artifact_paths: Iterable[Path], output_root: Path) -> tuple[Path, Path, Path, Path]:
+def _stage_summaries(artifacts: list[dict[str, Any]], output_root: Path, *, show_all_metrics: bool) -> None:
+    """Write concise human-facing primary metrics without losing JSON schema."""
+    summaries = []
+    markdown: list[str] = ["# Stagewise primary metrics\n"]
+    for artifact in artifacts:
+        stage = Stage(artifact["stage"])
+        metrics = artifact.get("metrics", {})
+        names = tuple(metrics) if show_all_metrics else primary_metric_names(stage, metrics)
+        rows = [{"metric": name, "value": metrics[name].get("value"), "status": metrics[name].get("status"), "comparability": metrics[name].get("comparability"), "metric_scope": metrics[name].get("metric_scope")} for name in names]
+        counts: dict[str, int] = {}
+        for metric in metrics.values():
+            status = str(metric.get("status", "UNKNOWN")); counts[status] = counts.get(status, 0) + 1
+        summaries.append({"dataset": artifact["dataset"], "stage": artifact["stage"], "run_status": artifact["run_status"], "primary_metrics": rows, "all_metric_status_counts": counts, "show_all_metrics": show_all_metrics})
+        markdown.append(f"## {artifact['dataset']} {artifact['stage']}\n")
+        markdown.append("| Metric | Value | Status | Comparability |\n|---|---:|---|---|\n")
+        for row in rows:
+            value = "" if row["value"] is None else str(row["value"])
+            markdown.append(f"| {row['metric']} | {value} | {row['status']} | {row['comparability'] or ''} |\n")
+        markdown.append("\nStatus counts: " + ", ".join(f"{name}={value}" for name, value in sorted(counts.items())) + "\n\n")
+    (output_root / "stage_primary_metrics.json").write_text(json.dumps({"schema_version": 1, "show_all_metrics": show_all_metrics, "stages": summaries}, indent=2, sort_keys=True), encoding="utf-8")
+    (output_root / "stage_primary_metrics.md").write_text("".join(markdown), encoding="utf-8")
+
+
+def write_reports(artifact_paths: Iterable[Path], output_root: Path, *, show_all_metrics: bool = False) -> tuple[Path, Path, Path, Path]:
     artifacts = [json.loads(path.read_text(encoding="utf-8")) for path in artifact_paths]
     rows = [_row(item) for item in artifacts]
     output_root.mkdir(parents=True, exist_ok=True)
@@ -105,6 +129,7 @@ def write_reports(artifact_paths: Iterable[Path], output_root: Path) -> tuple[Pa
     review_json, review_csv = output_root / "review_summary.json", output_root / "review_summary.csv"
     review_json.write_text(json.dumps({"schema_version": 1, "module_rows": rows, "stage_deltas": combined["stage_deltas"], "module_benchmarks": modules}, indent=2, sort_keys=True), encoding="utf-8")
     review_csv.write_text(csv_path.read_text(encoding="utf-8"), encoding="utf-8")
+    _stage_summaries(artifacts, output_root, show_all_metrics=show_all_metrics)
     return json_path, csv_path, review_json, review_csv
 
 

@@ -21,7 +21,7 @@ import json
 import faiss
 import numpy as np
 
-from evaluation.stagewise.corpus import CanonicalStagewiseCorpus, load_enron_stagewise_control
+from evaluation.stagewise.corpus import CanonicalStagewiseCorpus, load_enron_stagewise_control, load_financebench_stagewise_control
 from evaluation.stagewise.manifests import EvaluationManifest
 from evaluation.stagewise.parity import ExecutionEvidence
 from evaluation.stagewise.stages import Stage, definition_for
@@ -82,7 +82,7 @@ class _ProtectedCandidates:
         return ProtectedRetrieval(protected, candidates, candidates)
 
 
-def _ingestion() -> DocumentIngestionService:
+def _ingestion(chunk_size_words: int, chunk_overlap_words: int) -> DocumentIngestionService:
     classifier = ChunkClassificationService(
         PIIDetectionAggregator((RegexPIIDetector(), EntityPIIDetector()), 0.8),
         RuleBasedSensitivityClassifier(ClassificationPolicy(0.9, frozenset({"identifier"}), frozenset({"confidential"}), frozenset(), {level: PrivacyLevel(level.value) for level in SensitivityLevel})),
@@ -91,8 +91,7 @@ def _ingestion() -> DocumentIngestionService:
         {SensitivityLevel.LOW: ClearanceLevel.L1, SensitivityLevel.MEDIUM: ClearanceLevel.L2, SensitivityLevel.HIGH: ClearanceLevel.L3},
         frozenset({"researcher"}), frozenset({"research"}), "research", "stagewise-control",
     ))
-    # One logical full-email chunk is the stated stagewise-control contract.
-    return DocumentIngestionService(TextChunker(ChunkingConfiguration(1_000_000, prefer_paragraph_boundaries=False)), classifier, assignment)
+    return DocumentIngestionService(TextChunker(ChunkingConfiguration(chunk_size_words, chunk_overlap_words, prefer_paragraph_boundaries=False)), classifier, assignment)
 
 
 def _f1(actual: str, expected: str) -> float:
@@ -131,6 +130,22 @@ def run_enron_control(
     KMA and CP-ABE decryption before context is visible.
     """
     corpus = load_enron_stagewise_control(data_dir, manifest.question_ids)
+    return _run_control(stage, corpus, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model, storage_prefix=storage_prefix)
+
+
+def run_financebench_control(
+    stage: Stage, manifest: EvaluationManifest, *, dataset_path: Path, ollama_base_url: str,
+    embedding_model: str, generation_model: str, storage_prefix: str,
+) -> CumulativeStageResult:
+    """Run E0--E5 over every local FinanceBench PDF page and baseline chunks."""
+    corpus = load_financebench_stagewise_control(dataset_path, manifest.question_ids)
+    return _run_control(stage, corpus, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model, storage_prefix=storage_prefix)
+
+
+def _run_control(
+    stage: Stage, corpus: CanonicalStagewiseCorpus, *, ollama_base_url: str,
+    embedding_model: str, generation_model: str, storage_prefix: str,
+) -> CumulativeStageResult:
     definition = definition_for(stage)
     timings: dict[str, list[float]] = {}
     used = {name: False for name in definition.components}
@@ -142,10 +157,14 @@ def run_enron_control(
         finally:
             timings.setdefault(name, []).append(time.perf_counter() - started)
 
-    prepared = timed("ingestion_chunk_processing", lambda: tuple(_ingestion().prepare_document(document) for document in corpus.documents))
+    prepared = timed("ingestion_chunk_processing", lambda: tuple(_ingestion(corpus.chunk_size_words, corpus.chunk_overlap_words).prepare_document(document) for document in corpus.documents))
     chunks = tuple(chunk for item in prepared for chunk in item.chunks)
-    if tuple(chunk.chunk_id for chunk in chunks) != tuple(f"{document.document_id}:v{document.version}:chunk:0" for document in corpus.documents):
-        raise RuntimeError("Canonical stagewise chunking did not produce one stable chunk per email.")
+    if tuple(chunk.chunk_id for chunk in chunks) != tuple(
+        TextChunker(ChunkingConfiguration(corpus.chunk_size_words, corpus.chunk_overlap_words, prefer_paragraph_boundaries=False)).chunk(document)[index].chunk_id
+        for document in corpus.documents
+        for index in range(len(TextChunker(ChunkingConfiguration(corpus.chunk_size_words, corpus.chunk_overlap_words, prefer_paragraph_boundaries=False)).chunk(document)))
+    ):
+        raise RuntimeError("Canonical stagewise chunking did not produce stable declared chunk identities.")
     embeddings = EmbeddingService(OllamaEmbeddingProvider(ollama_base_url, embedding_model))
     embedded = timed("embedding_index_build", lambda: embeddings.embed_chunks(chunks))
     values = np.asarray([item.values for item in embedded.embeddings], dtype="float32")
@@ -160,8 +179,8 @@ def run_enron_control(
         generator = OllamaLLMProvider(ollama_base_url, generation_model)
         recall, reciprocal, exact, f1 = [], [], [], []
         for position, item in enumerate(corpus.questions):
-            vector = timed("query_embedding", lambda item=item, position=position: embeddings.embed_query("enron", f"stagewise-{position}", item.question))
-            request = RetrievalRequest(f"stagewise-{position}", User(item.user_id, Role("researcher"), "research", ClearanceLevel.L4, frozenset({"enron"}), "research", "active"), item.question, "enron", "research", 5)
+            vector = timed("query_embedding", lambda item=item, position=position: embeddings.embed_query(corpus.dataset, f"stagewise-{position}", item.question))
+            request = RetrievalRequest(f"stagewise-{position}", User(item.user_id, Role("researcher"), "research", ClearanceLevel.L4, frozenset({corpus.dataset}), "research", "active"), item.question, corpus.dataset, "research", 5)
             retrieval = timed("retrieval_search", lambda: raw.retrieve(request, vector))
             candidates = retrieval.refined_candidates
             rank = next((n for n, candidate in enumerate(candidates, 1) if candidate.chunk_id.startswith(f"{gold_by_question[item.question_id]}:")), None)
@@ -178,7 +197,7 @@ def run_enron_control(
     client = Minio(config["endpoint"], access_key=config["access_key"], secret_key=config["secret_key"], secure=config["secure"])
     if not client.bucket_exists(config["bucket"]):
         client.make_bucket(config["bucket"])
-    user = User("stagewise-researcher", Role("researcher"), "research", ClearanceLevel.L4, frozenset({"enron"}), "research", "active")
+    user = User("stagewise-researcher", Role("researcher"), "research", ClearanceLevel.L4, frozenset({corpus.dataset}), "research", "active")
     audit_repository = InMemoryAuditRepository()
     observability = ObservabilityService(AuditService(AuditIntegrityService(audit_repository), secrets.token_bytes(32)), MonitoringService()) if stage is Stage.E5 else None
     grants = AuthorizationGrantIssuer(secrets.token_bytes(32)); pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants, observability)
@@ -193,12 +212,12 @@ def run_enron_control(
         storage = EncryptedChunkStorageService(kma, repository, provider, CPABEPolicyTranslator(), protected_mode=True, observability=observability)
         for chunk in chunks:
             policy = policies.get(chunk.access_policy_id or "")
-            grant = pep.authorize(user, chunk, {"dataset": "enron", "purpose": "research"}, policy)
+            grant = pep.authorize(user, chunk, {"dataset": corpus.dataset, "purpose": "research"}, policy)
             timed("encrypted_storage", lambda chunk=chunk, grant=grant: storage.encrypt_and_store(chunk, grant))
         used.update({name: True for name in ("abe", "encrypted_storage", "kma", "iam", "pip_pdp_pep", "authorization_before_decryption")})
         protected_index = None; candidate_retrieval: Any = raw
         if stage in {Stage.E2, Stage.E3, Stage.E4, Stage.E5}:
-            privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), PrivacyBudgetManager((PrivacyBudget("embedding:enron", "embedding", 1000.0),), observability), AdaptiveEmbeddingPrivacyConfiguration({level: EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0) for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
+            privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), PrivacyBudgetManager((PrivacyBudget(f"embedding:{corpus.dataset}", "embedding", 1000.0),), observability), AdaptiveEmbeddingPrivacyConfiguration({level: EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0) for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(values.shape[1], privacy._attestor)
             for chunk, embedding in zip(chunks, embedded.embeddings, strict=True):
                 protected_index.insert(chunk, timed("dp_transformation", lambda chunk=chunk, embedding=embedding: privacy.protect(embedding, chunk.classification.privacy_level)))
@@ -216,8 +235,8 @@ def run_enron_control(
             generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model), output_privacy, observability)
         recall: list[float] = []; reciprocal: list[float] = []; exact: list[float] = []; f1: list[float] = []
         for position, item in enumerate(corpus.questions):
-            vector = timed("query_embedding", lambda item=item, position=position: embeddings.embed_query("enron", f"stagewise-{position}", item.question))
-            request = RetrievalRequest(f"stagewise-{position}", user, item.question, "enron", "research", 5)
+            vector = timed("query_embedding", lambda item=item, position=position: embeddings.embed_query(corpus.dataset, f"stagewise-{position}", item.question))
+            request = RetrievalRequest(f"stagewise-{position}", user, item.question, corpus.dataset, "research", 5)
             retrieval = timed("retrieval_search", lambda: candidate_retrieval.retrieve(request, vector))
             reconstructed = timed("context_reconstruction", lambda: context.reconstruct(request, credential, retrieval))
             rank = next((n for n, chunk_id in enumerate(reconstructed.authorized_chunk_ids, 1) if chunk_id.startswith(f"{gold_by_question[item.question_id]}:")), None)
@@ -234,7 +253,7 @@ def run_enron_control(
             from hp_rag.deletion import DeletionService, InMemoryDeletionOperationRepository
             from hp_rag.domain.models import DeletionRequest
             deletion = DeletionService(iam, pep, policies, storage, protected_index, kma, InMemoryDeletionOperationRepository(), observability)
-            timed("deletion_lifecycle", lambda: deletion.delete(DeletionRequest("stagewise-delete", user.user_id, "enron", corpus.documents[-1].document_id, "post-evaluation lifecycle verification"), credential))
+            timed("deletion_lifecycle", lambda: deletion.delete(DeletionRequest("stagewise-delete", user.user_id, corpus.dataset, corpus.documents[-1].document_id, "post-evaluation lifecycle verification"), credential))
             used.update({"audit": True, "monitoring": True, "revocation": True, "deletion": True, "lifecycle": True})
         evidence = ExecutionEvidence(used, {"retrieval_search": "candidate retrieval only", "context_reconstruction": "IAM authentication plus PEP, KMA, CP-ABE decrypt", "generation_pprg": "authorized generation plus output privacy", "deletion_lifecycle": "post-scoring lifecycle verification"}, corpus.corpus_fingerprint, corpus.chunk_ids_sha256)
         metrics = _means(timings) | {"retrieval_recall_at_k": sum(recall) / len(recall), "retrieval_mrr": sum(reciprocal) / len(reciprocal)}
@@ -253,15 +272,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     This intentionally does *not* launch embeddings or write a plaintext index;
     each stage builds its required raw/protected index in its own isolated run.
     """
-    parser = argparse.ArgumentParser(description="Prepare the canonical Enron stagewise-control corpus identity.")
+    parser = argparse.ArgumentParser(description="Prepare a canonical stagewise-control corpus identity.")
     parser.add_argument("--prepare-control", action="store_true", required=True)
-    parser.add_argument("--data-dir", type=Path, default=Path("baselines/enron/data"))
+    parser.add_argument("--dataset", choices=("enron", "financebench"), required=True)
+    parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args(argv)
     manifest_data = json.loads(args.manifest.read_text(encoding="utf-8"))
     question_ids = tuple(manifest_data["question_ids"])
-    corpus = load_enron_stagewise_control(args.data_dir, question_ids)
+    data_dir = args.data_dir or (Path("baselines/enron/data") if args.dataset == "enron" else Path("data/financebench"))
+    corpus = load_enron_stagewise_control(data_dir, question_ids) if args.dataset == "enron" else load_financebench_stagewise_control(data_dir, question_ids)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps({"schema_version": 1, "dataset": corpus.dataset, "source_corpus_version": corpus.source_corpus_version, "corpus_fingerprint": corpus.corpus_fingerprint, "chunk_ids_sha256": corpus.chunk_ids_sha256, "chunking": corpus.chunking, "chunk_id_scheme": corpus.chunk_id_scheme, "document_count": len(corpus.documents), "question_count": len(corpus.questions)}, indent=2, sort_keys=True), encoding="utf-8")
     print(args.output)
