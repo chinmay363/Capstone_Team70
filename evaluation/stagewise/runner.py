@@ -356,7 +356,7 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
         artifact = _blocked(dataset, stage, manifest, adapter, selected_configuration)
     artifact = _block_fairness_mismatch(artifact, output_root)
     path = _write_artifact(_artifact_path(output_root, dataset, stage), artifact)
-    current = list(output_root.glob("enron/E*.json")) + list(output_root.glob("financebench/E*.json"))
+    current = list(output_root.glob("enron/E[0-5].json")) + list(output_root.glob("financebench/E[0-5].json"))
     artifacts = [json.loads(item.read_text(encoding="utf-8")) for item in current]
     write_reports(current, output_root, show_all_metrics=show_all_metrics); write_fairness_report(artifacts, output_root / "fairness_report.json")
     return path

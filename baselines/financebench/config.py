@@ -20,8 +20,8 @@ class FinanceBenchBaselineConfig:
     embed_query_prefix: str = "Represent this sentence for searching relevant passages: "
     generator_model: str = "qwen2.5:7b-instruct"
     generator_temperature: float = 0.0
-    generator_num_predict: int = 128
-    generator_num_ctx: int = 4096
+    generator_num_predict: int = 512  # was 128; too tight for multi-step financial ratio derivations, truncated answers mid-computation
+    generator_num_ctx: int = 8192  # was 4096; raised alongside num_predict so the longer completion has room within the context budget
     max_chars_per_chunk: int = 3000
     retrieval_backend: str = "hybrid"
     retrieval_mode: str = "global_retrieval"

@@ -46,7 +46,7 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         if not chunks:
             return ()
         inputs = [self._validated_content(chunk) for chunk in chunks]
-        payload: dict[str, Any] = {"model": self._model, "input": inputs, "truncate": False}
+        payload: dict[str, Any] = {"model": self._model, "input": inputs, "truncate": True}
         if self._expected_dimension is not None:
             payload["dimensions"] = self._expected_dimension
         response = self._request_embeddings(payload)
@@ -111,7 +111,7 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         configuration = {
             "provider": "ollama",
             "base_url": self._base_url,
-            "truncate": "false",
+            "truncate": "true",
         }
         if self._expected_dimension is not None:
             configuration["requested_dimension"] = str(self._expected_dimension)

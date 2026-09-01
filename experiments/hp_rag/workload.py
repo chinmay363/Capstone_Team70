@@ -250,7 +250,14 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         raw_ids: list[str] = []
         if use_dp:
             configuration = EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0)
-            privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", 10.0, delta_limit=0.0),))
+            # The embedding privacy budget must cover every chunk this run protects, not a
+            # fixed constant: one protect() call consumes configuration.epsilon (1.0) per
+            # chunk, so a run with more chunks than the old hardcoded 10.0 total exhausted
+            # the budget mid-run and failed the whole variant (observed at n=30, 30 chunks).
+            # Sizing the total to len(chunks) * epsilon keeps the same per-chunk research
+            # parameter while making the budget scale with the actual workload size.
+            embedding_budget_total = len(chunks) * configuration.epsilon
+            privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", embedding_budget_total, delta_limit=0.0),))
             privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(embedded.embeddings[0].metadata.dimension, privacy._attestor)  # trusted attestor belongs to the same privacy boundary
             for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
@@ -287,8 +294,13 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         credential = iam.issue_token(user.user_id).access_token
         secure_retrieval = SecureRetrievalService(QueryProtectionService(secrets.token_bytes(32)), protected_index, he) if use_he and protected_index and he else None
         context = ContextReconstructionService(iam, secure_retrieval, pep, storage, policies) if secure_retrieval else None
-        output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", 10.0, delta_limit=0.0),))
-        response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, OutputPrivacyConfiguration(1.0, 3, 4000))
+        # Same sizing rationale as the embedding budget above: one output-DP release
+        # consumes 1.0 epsilon per generated answer, so the total must cover every
+        # workload item, not a fixed constant sized for an earlier small smoke test.
+        output_privacy_configuration = OutputPrivacyConfiguration(1.0, 3, 4000)
+        output_budget_total = len(workload) * output_privacy_configuration.epsilon
+        output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", output_budget_total, delta_limit=0.0),))
+        response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, output_privacy_configuration)
         timed_response_privacy = _TimedResponsePrivacy(response_privacy, telemetry) if telemetry is not None else response_privacy
         generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model or ""), timed_response_privacy) if context and generation_model else None
         for position, item in enumerate(workload):

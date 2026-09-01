@@ -67,7 +67,7 @@ def test_ollama_provider_records_complete_embedding_metadata(monkeypatch: pytest
     assert captured["body"] == {
         "model": "embeddinggemma",
         "input": ["Transient plaintext email content"],
-        "truncate": False,
+        "truncate": True,
         "dimensions": 3,
     }
     assert embedding.metadata.embedding_model == "embeddinggemma"

@@ -43,7 +43,7 @@ class OllamaEmbeddingProvider:
         return np.vstack([self._embed(values[position:position + self.batch_size]) for position in range(0, len(values), self.batch_size)])
     def embed_query(self, text): return self._embed([text])
     def _embed(self, texts):
-        body = json.dumps({"model": self.model_name, "input": texts, "truncate": False}).encode()
+        body = json.dumps({"model": self.model_name, "input": texts, "truncate": True}).encode()
         try:
             with request.urlopen(request.Request(self.base_url + "/api/embed", data=body, headers={"Content-Type":"application/json"}, method="POST"), timeout=self.timeout_seconds) as response:
                 value = json.loads(response.read().decode())
