@@ -5,7 +5,7 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from collections import Counter
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from hp_rag.domain.models import (
@@ -61,11 +61,17 @@ class FrontendApiService:
         users: UserRepository,
         login_provider: LoginProvider | None = None,
         audit_reader: AuditReader | None = None,
+        readiness: Any | None = None,
     ) -> None:
         self._runtime = runtime
         self._users = users
         self._login_provider = login_provider
         self._audit_reader = audit_reader
+        self._readiness = readiness
+
+    def readiness(self) -> dict[str, str | None]:
+        """Non-secret backend state used by the frontend before submitting work."""
+        return {"status": "READY", "reason": None} if self._readiness is None else self._readiness.snapshot()
 
     def login(self, user_id: str, password: str) -> dict[str, object]:
         if self._login_provider is None:
@@ -81,6 +87,8 @@ class FrontendApiService:
         return self._public_user(self._runtime.iam.authenticate(credential))
 
     def query(self, credential: str, payload: dict[str, object]) -> dict[str, object]:
+        if self._readiness is not None:
+            self._readiness.require_ready()
         question = self._required_text(payload, "question", 1, 4000)
         dataset = self._required_text(payload, "dataset", 1, 128)
         purpose = self._required_text(payload, "purpose", 1, 128)

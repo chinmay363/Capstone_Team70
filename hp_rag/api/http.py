@@ -53,6 +53,9 @@ class FrontendHttpApplication:
     def _handle(self, request: ApiRequest) -> ApiResponse:
         payload = dict(request.body or {})
         path = request.path.rstrip("/") or "/"
+        if request.method == "GET" and path == "/health":
+            status = self._service.readiness()
+            return ApiResponse(200 if status["status"] == "READY" else 503, status)
         if request.method == "POST" and path == "/auth/login":
             return ApiResponse(200, self._service.login(self._text(payload, "user_id"), self._text(payload, "password")))
         credential = self._credential(request.headers)

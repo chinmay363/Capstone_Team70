@@ -22,6 +22,7 @@ from typing import Mapping
 from urllib import error, request
 
 from hp_rag.api.service import AuditReader, LoginProvider
+from hp_rag.api.preparation import BackendReadiness, ProtectedCorpusBootstrapper
 from hp_rag.audit import AuditAccessService, AuditIntegrityService, FileAuditRepository
 from hp_rag.classification import (
     ChunkClassificationService,
@@ -84,6 +85,9 @@ class LocalDemoPaths:
 
     @property
     def protected_keys(self) -> Path: return self.root / "protected_keys.json"
+
+    @property
+    def preparation_manifest(self) -> Path: return self.root / "preparation" / "protected_corpus_manifest.json"
 
     @classmethod
     def for_settings(cls, settings: Settings) -> "LocalDemoPaths":
@@ -236,7 +240,7 @@ def bootstrap_local_users(settings: Settings, *, reset: bool = False, passwords:
         pass
 
 
-def build_local_demo_application(settings: Settings):
+def build_local_demo_application(settings: Settings, *, rebuild: bool = False):
     """Compose the real protected runtime plus local development API adapters."""
     require_local_demo()
     paths = LocalDemoPaths.for_settings(settings)
@@ -260,12 +264,39 @@ def build_local_demo_application(settings: Settings):
             paths.root / "faiss" / "protected_dp_vectors.json",
         ),
     )
+    readiness = BackendReadiness()
+    try:
+        bootstrapper = ProtectedCorpusBootstrapper(paths.preparation_manifest, chunk_size_words=120, chunk_overlap_words=20)
+        credential = runtime.iam.issue_token("demo-admin").access_token
+        bootstrapper.prepare(
+            _configured_dataset_adapter(settings), runtime, "demo-admin", credential,
+            embedding_model=settings.embedding_model or "", embedding_dimension=settings.embedding_dimension or 0,
+            dp_configuration_id=_dp_configuration_id(settings), rebuild=rebuild,
+        )
+    except Exception as exc:
+        readiness.failed(type(exc).__name__)
+        raise
+    readiness.ready()
     from hp_rag.api.http import FrontendHttpApplication
     from hp_rag.api.service import FrontendApiService
     audit_access = AuditAccessService(
         runtime.iam, runtime.pep, AuditIntegrityService(FileAuditRepository(settings.audit_log_path)), runtime.observability,
     )
-    return FrontendHttpApplication(FrontendApiService(runtime, users, LocalPasswordLoginProvider(users, paths.credentials), LocalAuditReader(audit_access)))
+    return FrontendHttpApplication(FrontendApiService(runtime, users, LocalPasswordLoginProvider(users, paths.credentials), LocalAuditReader(audit_access), readiness))
+
+
+def _configured_dataset_adapter(settings: Settings):
+    if settings.dataset_name == "financebench":
+        from hp_rag.datasets.financebench import FinanceBenchDatasetAdapter
+        return FinanceBenchDatasetAdapter(settings.dataset_root, settings.financebench_source_mode)
+    from hp_rag.datasets import default_dataset_registry
+    return default_dataset_registry().create(settings.dataset_name, settings.dataset_root)
+
+
+def _dp_configuration_id(settings: Settings) -> str:
+    """Stable public identifier; it contains no keys, vectors, or plaintext."""
+    value = json.dumps({"epsilon": settings.dp_embedding_epsilon, "delta": settings.dp_embedding_delta, "clipping_bound": settings.dp_embedding_clipping_bound, "sensitivity": settings.dp_embedding_sensitivity, "budget": settings.dp_embedding_budget_epsilon}, sort_keys=True, separators=(",", ":"))
+    return "opendp-vector-laplace-" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
 
 
 def _validate_required_runtime_settings(settings: Settings) -> None:
