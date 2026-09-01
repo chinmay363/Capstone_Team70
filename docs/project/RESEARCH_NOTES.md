@@ -52,3 +52,39 @@ for the per-chunk DEK envelope. Phase 8 adds Ollama semantic embedding only on
 the separate trusted plaintext indexing branch. The returned raw vectors are
 not yet a research result or a persistent representation; Phase 9 must add
 and measure DP protection before indexing.
+
+## Embedding-DP epsilon calibration observation — 2026-09-01
+
+The Phase 21 stagewise default epsilon of 1.0 (inherited unchanged from the
+original hardcoded configuration) turns out to be far too strict for this
+project's actual embedding space. Measuring the real bge-base-en-v1.5 output
+(500 vectors, `index/stagewise_enron_e0/enron_embeddings.npy`) shows unit L2
+norm but L1 norm approximately 21.5; the L1-clipped vector-Laplace mechanism's
+per-dimension noise at epsilon=1.0 is therefore roughly 700x the surviving
+per-dimension signal. Real Enron N=30 measurement: retrieval recall@k drops
+from 1.0 (E0/E1) to 0.167-0.2 (E2-E5), and E4/E5 answer exact-match drops to
+0.0 as a direct downstream consequence, not from any generation-side defect.
+Because `sensitivity` is configured equal to `clipping_bound` in this
+project, only `epsilon` changes the noise-to-signal ratio -- raising
+`clipping_bound` alone would not help. This is now a swept, configurable
+parameter (`HP_RAG_EMBEDDING_DP_EPSILON`) rather than a fixed constant; the
+open research question is where the recall-vs-epsilon curve inflects, i.e.
+the smallest epsilon that restores usable retrieval quality, which has not
+yet been measured. That curve would itself be a legitimate privacy/utility
+result for the paper (Ablation Experiments / Research Metrics sections of the
+master spec ask for exactly this kind of measured trade-off rather than an
+assumed one).
+
+## Future study questions (added 2026-09-01)
+
+- Sweep `HP_RAG_EMBEDDING_DP_EPSILON` (e.g. 1, 5, 20, 50, 100, 250) against
+  Enron E2 `retrieval_recall_at_k` to find the recall-vs-epsilon inflection
+  point, then confirm the same epsilon on FinanceBench.
+- Once a usable epsilon is identified, re-run the full E0-E5 ladder and
+  compare E4/E5 answer quality against the epsilon=1.0 baseline recorded
+  2026-09-01 to quantify how much of the answer-quality loss was retrieval
+  degradation versus a genuine generation-side privacy cost.
+- Consider whether an L2-bounded (Gaussian) mechanism, rather than the
+  current L1-bounded vector Laplace mechanism, would need a smaller absolute
+  epsilon to reach the same retrieval utility, given this project's
+  embeddings are naturally L2-normalized rather than L1-normalized.

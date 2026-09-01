@@ -21,6 +21,23 @@ Every artifact records the Boolean component map. A value is only numeric when
 measured. `BLOCKED`, `NOT_RUN`, `NOT_MEASURED`, and `NOT_APPLICABLE` use
 `null`, never zero.
 
+E4/E5 add real Ollama generation per item (`--run-protected`); the protected
+IAM bearer token used for `context.reconstruct()`/`generation.generate()` is
+now re-issued fresh before every item rather than once before the whole loop
+(2026-09-01 fix), since a single 5-minute token could otherwise expire
+partway through a large N real-generation run and BLOCK the entire stage with
+`AuthenticationError: Credential has expired.`
+
+`HP_RAG_EMBEDDING_DP_EPSILON` and `HP_RAG_OUTPUT_DP_EPSILON` (both default
+`1.0`) control the DP epsilon used by E2-E5's embedding protection and E4/E5's
+output-privacy release decision. The default of `1.0` is measured (2026-09-01,
+real Enron N=30) to collapse `retrieval_recall_at_k` from 1.0 to roughly
+0.17-0.2 once DP is enabled, because this project's actual bge-base-en-v1.5
+embeddings have L1 norm approximately 21.5 despite unit L2 norm -- see
+`PRIVACY.md` and `EXPERIMENTS.md` for the derivation and a recommended
+epsilon-sweep procedure before treating a default-epsilon run as
+representative of achievable retrieval/answer quality.
+
 ## Deterministic subsets
 
 The runner writes content-free manifests in `results/stagewise/manifests/`.

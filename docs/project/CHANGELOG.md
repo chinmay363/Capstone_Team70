@@ -1,5 +1,41 @@
 # Changelog
 
+## 2026-09-01 — Stagewise Phase 21 bug fixes and real N=30 Enron measurement
+
+- Fixed Ollama embedding truncation (`"truncate": false` -> `true`) in both
+  the protected dense provider (`hp_rag/retrieval/dense/ollama.py`) and the
+  baseline embeddings module (`baselines/common/embeddings.py`); it was
+  silently rejecting inputs over the model's context window instead of
+  truncating them. Updated `tests/unit/test_embeddings.py` to match.
+- Narrowed `evaluation/stagewise/runner.py`'s report-refresh glob from
+  `E*.json` to `E[0-5].json` so sibling provider-measurement files no longer
+  crash report generation.
+- Sized the embedding-DP and output-DP privacy budgets in
+  `experiments/hp_rag/workload.py` to the actual workload
+  (`len(chunks)`/`len(workload)` x epsilon) instead of a fixed `10.0`, which
+  exhausted mid-run for any workload above 10 items.
+- Fixed a single pre-loop IAM token (5-minute TTL) being reused across an
+  entire N-item Phase 21 protected workload; E4/E5 now re-issue a fresh
+  token immediately before each item, since real Ollama generation could
+  outlast the original token before a 30-item loop finished (previously
+  observed as `AuthenticationError: Credential has expired.` and a
+  `BLOCKED` E4/E5 artifact at N=30). Scoped to the experiment adapter only;
+  production IAM/token TTL configuration is unchanged.
+- Made the Phase 21 embedding/output DP epsilon configurable via
+  `HP_RAG_EMBEDDING_DP_EPSILON`/`HP_RAG_OUTPUT_DP_EPSILON` (previously
+  hardcoded to `1.0`, which also violated the project's own
+  never-hardcode-epsilon rule), and documented -- with a measured
+  derivation against this project's real bge-base-en-v1.5 embeddings -- why
+  `epsilon=1.0` collapses retrieval recall for this 768-dimension embedding
+  space under the current L1-clipped vector-Laplace mechanism.
+- Recorded a full real-provider Enron N=30/seed=42 E0-E5 stagewise run: all
+  six stages report `COMPLETED`, none `BLOCKED`. FinanceBench N=30 E0-E3
+  also completed under the same fixes; FinanceBench E4/E5 have not yet been
+  rerun. See `IMPLEMENTATION_STATUS.md` and `EXPERIMENTS.md` for the
+  measured numbers.
+- No automated test suite was re-run against these fixes from this session's
+  environment; see `TEST_STATUS.md`.
+
 ## 2026-08-26 — Local protected-demo deployment/bootstrap integration
 
 - Added the explicit `python -m hp_rag.api` local-development launcher with

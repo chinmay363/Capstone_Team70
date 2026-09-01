@@ -4,6 +4,81 @@ Phase 21 has real bounded protected ablation measurements. They are local
 integration measurements, not a replacement for the preserved historical
 baseline or a full-corpus result.
 
+## Phase 21 stagewise real N=30 Enron measurement and DP epsilon finding — 2026-09-01
+
+Real, non-fabricated Enron N=30/seed=42 E0-E5 stagewise measurements
+(Windows host, `qwen2.5:7b-instruct` generation model, `bge-base-en-v1.5-gguf`
+embeddings via Ollama, real OpenABE/MinIO/TenSEAL/OpenDP providers, no mocked
+or bypassed security/privacy layer). Four defects in the Phase 21 experiment
+path were found and fixed before this run (see `IMPLEMENTATION_STATUS.md` and
+`CHANGELOG.md` 2026-09-01 entries for the full list); this is the first N=30
+run in which every stage reports `COMPLETED`.
+
+`HP_RAG_EMBEDDING_DP_EPSILON`/`HP_RAG_OUTPUT_DP_EPSILON` were left at their
+default of `1.0` for this run (manifest SHA-256
+`2f009b58d900ebce8b92b541ecd9a2a096deaba7ee2c57815e1a689e0c5fc088`):
+
+| Stage | Cumulative components | recall@k | MRR | nDCG | answer EM | answer token F1 | DP budget consumed | mean end-to-end latency |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| E0 | plaintext baseline | 1.0 | 0.967 | 0.975 | 0.133 | 0.648 | n/a | 2.06 s |
+| E1 | +ABE/encrypted storage/KMA/IAM-PIP-PDP-PEP | 1.0 | 0.967 | 0.975 | n/a | n/a | n/a | n/a |
+| E2 | +OpenDP embedding privacy | 0.167 | 0.091 | 0.109 | n/a | n/a | 30.0 | n/a |
+| E3 | +TenSEAL/CKKS refinement | 0.2 | 0.065 | 0.098 | n/a | n/a | 30.0 | n/a |
+| E4 | +Ollama generation/PPRG/output privacy | 0.133 | 0.073 | 0.088 | 0.0 | 0.052 | 60.0 | 14.12 s |
+| E5 | full HP-RAG (+audit/lifecycle/deletion) | 0.2 | 0.064 | 0.097 | 0.0 | 0.074 | 60.0 | 13.37 s |
+
+`n/a` marks metrics that are correctly `NOT_MEASURED` because that stage does
+not generate (only the `baseline_abe_dp_he_pprg`/E4 and `full_hp_rag`/E5
+variants call the generator) or does not apply DP (E0/E1). DP budget
+consumption matches the fix exactly: E2/E3 each consumed 30.0 (30 chunks x
+epsilon 1.0 embedding budget); E4/E5 each consumed 60.0 (the same 30.0
+embedding budget plus a separately accounted 30.0 output-privacy budget for
+the 30 generated answers).
+
+**Finding.** Enabling embedding DP collapses retrieval recall from 1.0 to
+approximately 0.17 at E2 and stays collapsed (0.13-0.2) through E3-E5; CKKS
+refinement, generation, and the full HP-RAG composition do not recover it,
+they inherit it. E4/E5 answer quality (EM 0.0, token F1 0.05-0.07) is a
+direct downstream consequence: the LLM is usually generating from the wrong
+retrieved chunk, not failing to generate at all. The measured root cause
+(see `PRIVACY.md`, "Measured epsilon/utility characteristic") is that
+`epsilon=1.0` under the project's L1-clipped vector-Laplace mechanism adds
+per-dimension noise roughly 700x the surviving per-dimension signal for this
+project's actual 768-dimension embeddings. This was not previously
+measurable because the epsilon value was hardcoded; it is now controllable
+per run via `HP_RAG_EMBEDDING_DP_EPSILON`/`HP_RAG_OUTPUT_DP_EPSILON`.
+
+FinanceBench N=30 E0-E3 also completed under the same fixes on the same
+host/session; FinanceBench E4/E5 were still `BLOCKED` (pre-credential-fix)
+as of the last observed run and have not yet been rerun.
+
+### Recommended embedding-DP epsilon sweep (not yet run)
+
+E2 is retrieval-only (no Ollama generation call), so it is the fast, cheap
+way to find where `retrieval_recall_at_k` recovers before committing to a
+full E0-E5 rerun at a chosen epsilon:
+
+```powershell
+$model = 'hf.co/CompendiumLabs/bge-base-en-v1.5-gguf:latest'
+$baseUrl = 'http://127.0.0.1:11434'
+$enronIndex = 'index\stagewise_enron\ollama\ada353f9bac7'
+
+foreach ($eps in 1, 5, 20, 50, 100, 250) {
+    $env:HP_RAG_EMBEDDING_DP_EPSILON = "$eps"
+    python -m evaluation.stagewise.runner --dataset enron --stage E2 --n 30 --seed 42 `
+        --embedding-provider ollama --embedding-model $model --ollama-base-url $baseUrl `
+        --index-dir $enronIndex --output-root "results\stagewise\eps-sweep\eps$eps" --run-protected
+}
+```
+
+Each epsilon needs its own `--output-root`: the same manifest SHA-256 recurs
+across epsilon values (the manifest depends on dataset/n/seed, not epsilon),
+so the runner's immutable-artifact guard refuses to silently overwrite a
+prior differently-valued result under the same output root. Record the
+resulting `retrieval_recall_at_k` per epsilon here once run, then rerun the
+full E0-E5 ladder at the smallest epsilon that restores acceptable recall so
+the final reported numbers are both usable and honestly epsilon-labeled.
+
 ## Phase 22 performance and scalability — 2026-08-25
 
 Phase 22 adds a separate append-only performance runner,

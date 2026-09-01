@@ -249,9 +249,33 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         raw_index = None
         raw_ids: list[str] = []
         if use_dp:
-            configuration = EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0)
+            # Epsilon (and the matching clipping bound / L1-sensitivity, kept equal to
+            # each other) is a configuration value, not a hardcoded constant -- per
+            # project rule (never hard-code epsilon; DP parameters must be
+            # research-configurable and recorded per experiment). It defaults to the
+            # originally chosen 1.0 for backward compatibility, but is overridable so
+            # an epsilon sweep can be run without editing code.
+            #
+            # Why epsilon=1.0 collapses retrieval quality (measured, not assumed): the
+            # provider L1-clips each embedding to `clipping_bound`, then adds i.i.d.
+            # Laplace(scale = sensitivity / epsilon) noise to every one of the 768
+            # dimensions. Measured on this project's actual bge-base-en-v1.5 output
+            # (index/stagewise_enron_e0/enron_embeddings.npy): L2 norm is exactly 1.0
+            # (model-normalized) but L1 norm is ~21.5 -- so with clipping_bound=1.0
+            # every embedding is shrunk to ~1/21.5 of its original magnitude before any
+            # noise is added, while the mean per-dimension absolute noise (scale=1.0 at
+            # epsilon=1.0) is ~700x the mean per-dimension clipped signal magnitude.
+            # Because sensitivity is kept equal to clipping_bound, that ratio is
+            # governed by epsilon alone (raising clipping_bound scales the clipped
+            # signal and the noise scale by the same factor and cancels out) -- so
+            # epsilon is the only lever that restores retrieval signal under this
+            # mechanism. HP_RAG_EMBEDDING_DP_EPSILON lets that be swept experimentally
+            # (e.g. 1, 5, 20, 50, 100) to produce a real privacy/utility curve instead
+            # of a single collapsed data point.
+            embedding_epsilon = float(os.environ.get("HP_RAG_EMBEDDING_DP_EPSILON", "1.0"))
+            configuration = EmbeddingPrivacyConfiguration(embedding_epsilon, 0.0, 1.0, 1.0)
             # The embedding privacy budget must cover every chunk this run protects, not a
-            # fixed constant: one protect() call consumes configuration.epsilon (1.0) per
+            # fixed constant: one protect() call consumes configuration.epsilon per
             # chunk, so a run with more chunks than the old hardcoded 10.0 total exhausted
             # the budget mid-run and failed the whole variant (observed at n=30, 30 chunks).
             # Sizing the total to len(chunks) * epsilon keeps the same per-chunk research
@@ -290,14 +314,24 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         he = TenSEALCKKSProvider(embedded.embeddings[0].metadata.dimension) if use_he else None
         if telemetry is not None and he is not None:
             telemetry.record_timing("ckks_context_setup", time.perf_counter() - he_started)
+        # The IAM service is created once per experiment run, but its issued
+        # tokens are short-lived (5 minutes) by design -- that TTL is sized for
+        # a single authorized query cycle, not for surviving an entire N-item
+        # workload with real Ollama generation latency. A token issued once
+        # before this loop can expire partway through a long run, so each
+        # protected-path iteration below re-issues a fresh token immediately
+        # before it is used, mirroring how a real client refreshes an
+        # expiring credential rather than reusing one stale token throughout.
         iam = IAMService(InMemoryUserRepository((user,)), HMACTokenCodec(secrets.token_bytes(32), "phase21", timedelta(minutes=5)))
-        credential = iam.issue_token(user.user_id).access_token
         secure_retrieval = SecureRetrievalService(QueryProtectionService(secrets.token_bytes(32)), protected_index, he) if use_he and protected_index and he else None
         context = ContextReconstructionService(iam, secure_retrieval, pep, storage, policies) if secure_retrieval else None
         # Same sizing rationale as the embedding budget above: one output-DP release
-        # consumes 1.0 epsilon per generated answer, so the total must cover every
-        # workload item, not a fixed constant sized for an earlier small smoke test.
-        output_privacy_configuration = OutputPrivacyConfiguration(1.0, 3, 4000)
+        # consumes configuration.epsilon per generated answer, so the total must cover
+        # every workload item, not a fixed constant sized for an earlier small smoke
+        # test. Also configuration-driven rather than hardcoded, per project rule; see
+        # HP_RAG_EMBEDDING_DP_EPSILON above for the equivalent embedding-side rationale.
+        output_epsilon = float(os.environ.get("HP_RAG_OUTPUT_DP_EPSILON", "1.0"))
+        output_privacy_configuration = OutputPrivacyConfiguration(output_epsilon, 3, 4000)
         output_budget_total = len(workload) * output_privacy_configuration.epsilon
         output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", output_budget_total, delta_limit=0.0),))
         response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, output_privacy_configuration)
@@ -314,6 +348,9 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                 if telemetry is not None:
                     telemetry.current_stage = "protected_faiss_retrieval"
                 request = RetrievalRequest(f"phase21-{position}", user, item.question, dataset, "research", top_k)
+                # Fresh token per item: see the comment above the IAMService
+                # construction for why a single pre-loop token is unsafe here.
+                credential = iam.issue_token(user.user_id).access_token
                 protected = secure_retrieval.retrieve(request, vector)
                 retrieval_s = time.perf_counter() - retrieval_started
                 if telemetry is not None:

@@ -99,6 +99,15 @@ docker run --rm --name hp-rag-minio-integration -p 127.0.0.1:9000:9000 -p 127.0.
 Use a dedicated test bucket and validate against a real server before deployment.
 The opt-in test passed against the local Windows MinIO container on 2026-08-24.
 
+`docker run --rm` only removes the container when the process exits cleanly.
+If a prior session's `docker run` was killed rather than stopped cleanly (or
+`docker stop` was used without a follow-up), the container object can persist
+and block reuse of `--name hp-rag-minio-integration` with `Conflict... the
+container name "/hp-rag-minio-integration" is already in use`. `docker stop
+hp-rag-minio-integration` alone does not fix this -- it only stops the
+process, the container object still exists. Run `docker rm
+hp-rag-minio-integration` first, then re-run the `docker run` command above.
+
 Protected runtime composition also requires an injected `PolicyRepository`
 containing the policies assigned during ingestion. Context reconstruction fails
 closed when that repository is unavailable or a candidate policy is missing.
@@ -110,6 +119,22 @@ response. Configure its separate budget with
 `HP_RAG_OUTPUT_PRIVACY_MAX_ITERATIONS`, and
 `HP_RAG_OUTPUT_PRIVACY_MAX_RESPONSE_CHARACTERS`. These are research parameters,
 not GDPR-mandated values; do not use the embedding budget for output releases.
+
+The Phase 21 stagewise experiment adapter (`experiments/hp_rag/workload.py`,
+used by `evaluation.stagewise.runner --run-protected`) is a **separate**
+composition path from `ProtectedRuntimeFactory` and does not read the
+variables above. It reads its own `HP_RAG_EMBEDDING_DP_EPSILON` and
+`HP_RAG_OUTPUT_DP_EPSILON` (both default `1.0` if unset) to control the DP
+epsilon used for embedding protection and the output-privacy release
+decision within that experiment run only. Do not conflate the two variable
+families: `HP_RAG_DP_OUTPUT_EPSILON`/`HP_RAG_DP_OUTPUT_BUDGET_EPSILON`
+configure the normal protected runtime's generation path;
+`HP_RAG_EMBEDDING_DP_EPSILON`/`HP_RAG_OUTPUT_DP_EPSILON` configure only the
+Phase 21 stagewise experiment adapter. See `EXPERIMENTS.md` "Recommended
+embedding-DP epsilon sweep" and `PRIVACY.md` "Measured epsilon/utility
+characteristic" for why the experiment-adapter epsilon default of `1.0`
+collapses retrieval quality for this project's embeddings and how to sweep
+it.
 
 Protected composition additionally requires an injected
 `DocumentIngestionService` for `runtime.continual_learning`. Call

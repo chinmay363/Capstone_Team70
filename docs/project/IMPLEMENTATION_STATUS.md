@@ -1,10 +1,129 @@
 # Implementation Status
 
-Current Phase: Dataset-agnostic retrieval and FinanceBench upgrade
-Current Status: Phases 0–22 remain preserved. The shared protected runtime now supports Enron and FinanceBench adapters, memory-only hybrid dense/BM25 retrieval, generic metadata scopes, CKKS refinement, and post-authorization reranking boundaries.
-Last Updated: 2026-08-30
-Last Verified: 2026-08-30 full real-provider regression
-Next Task: Run a controlled FinanceBench ingestion and evaluation with a configured local model.
+Current Phase: Phase 21 stagewise E0-E5 debugging and real N=30 Enron measurement
+Current Status: Phases 0-22 remain preserved. Four real defects in the Phase 21 stagewise experiment path (experiments/hp_rag/workload.py, evaluation/stagewise/runner.py, hp_rag/retrieval/dense/ollama.py) were found and fixed this session; a full real-provider Enron N=30/seed=42 E0-E5 run now reports COMPLETED at every stage with no BLOCKED artifacts. FinanceBench N=30 E0-E3 completed under the same fixes; FinanceBench E4/E5 remain BLOCKED from before the credential fix and have not yet been rerun.
+Last Updated: 2026-09-01
+Last Verified: 2026-09-01 real-provider Enron N=30/seed=42 E0-E5 stagewise run (all COMPLETED; syntax-checked with ast.parse only, automated test suite not re-run from this session -- see TEST_STATUS.md)
+Next Task: Rerun FinanceBench E4/E5 under the fixed credential path; run an embedding-DP epsilon sweep (HP_RAG_EMBEDDING_DP_EPSILON) on Enron E2 to find a usable operating point, then rerun the full E0-E5 ladder at that epsilon; run the local pytest suite to confirm no regression from this session's fixes.
+
+## Stagewise Phase 21 bug fixes and real N=30 Enron measurement — 2026-09-01
+
+Status: Four real defects found and fixed in the Phase 21 stagewise experiment
+path. No security or privacy layer was disabled, mocked, or bypassed to work
+around any of them. Enron N=30/seed=42 E0-E5 all now report `COMPLETED` with
+real provider measurements (previously only E0-E3 could complete; E4/E5 were
+BLOCKED). FinanceBench N=30 E0-E3 also completed under the same fixes; E4/E5
+for FinanceBench were still BLOCKED (pre-fix) as of the last observed run and
+have not yet been rerun.
+
+- **Ollama embedding truncation bug**: `hp_rag/retrieval/dense/ollama.py` sent
+  `"truncate": false` to the `/api/embed` request, which silently rejected any
+  input exceeding the model's context window instead of truncating it.
+  Corrected to `"truncate": true` (payload and recorded metadata string).
+  `baselines/common/embeddings.py` had the same defect and was corrected the
+  same way. `tests/unit/test_embeddings.py` was updated to assert `true`.
+- **Reporting glob bug**: `evaluation/stagewise/runner.py`'s
+  `refresh_reports()` globbed `E*.json`, which also matched sibling files such
+  as `E1_provider_measurements.json` and crashed `reporting._row()` (it
+  requires a `dataset` key on every matched artifact). Narrowed the glob to
+  `E[0-5].json`.
+- **Hardcoded DP privacy budgets sized for an earlier small smoke test**:
+  `experiments/hp_rag/workload.py` created both the embedding-DP and
+  output-DP `PrivacyBudgetManager`s with a fixed total of `10.0`. One
+  `protect()` call consumes `epsilon` per chunk/answer, so any workload above
+  10 items exhausted the budget mid-run (observed as
+  `PrivacyBudgetExhaustedError` at N=30). Both totals are now sized to the
+  actual workload: `len(chunks) * epsilon` for embedding,
+  `len(workload) * epsilon` for output.
+- **Single IAM token issued before the entire N-item protected loop**:
+  `run_real_variant()` issued one `HMACTokenCodec` bearer token (5-minute TTL)
+  before iterating the workload, then reused that same token for every item's
+  `context.reconstruct()`/`generation.generate()` call. E1-E3 never generate,
+  so this defect was invisible until E4/E5 (which add real Ollama generation,
+  observed at roughly 13-19 s/item) ran long enough for the original token to
+  expire partway through a 30-item loop, surfacing as `AuthenticationError:
+  Credential has expired.` and a `BLOCKED` artifact for the entire stage.
+  Fixed by re-issuing a fresh token immediately before each protected-path
+  item, mirroring how a real client refreshes an expiring credential. This
+  fix is scoped to the Phase 21 stagewise experiment adapter only; it does
+  not change production `HMACTokenCodec`/IAM TTL configuration or behavior.
+- **Embedding-DP epsilon hardcoded and miscalibrated for this embedding
+  space**: `EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0)` was hardcoded
+  in `experiments/hp_rag/workload.py`, which both violates the project's own
+  configuration rule (never hard-code epsilon; DEVELOPMENT.md/SECURITY.md
+  Section 53 of the master spec) and hid a measured miscalibration. Measuring
+  this project's actual bge-base-en-v1.5 output
+  (`index/stagewise_enron_e0/enron_embeddings.npy`, 500 vectors, 768
+  dimensions) found L2 norm exactly 1.0 (the model normalizes it) but L1 norm
+  approximately 21.5. With `clipping_bound=1.0`, every embedding was L1-clipped
+  to roughly 1/21.5 of its true magnitude before Laplace noise of scale
+  `sensitivity / epsilon = 1.0` was added independently to each of the 768
+  dimensions -- mean per-dimension noise magnitude approximately 700x the mean
+  per-dimension clipped-signal magnitude. This is the measured cause of the E2
+  retrieval collapse (recall@k 1.0 -> 0.167) and its propagation into E3-E5;
+  the DP mechanism itself is applying pure epsilon-DP correctly, epsilon=1.0 is
+  simply far too strict for a 768-dimension vector-Laplace release at this
+  embedding scale. Because `sensitivity` is kept equal to `clipping_bound` in
+  this configuration, only `epsilon` changes the noise-to-signal ratio;
+  `clipping_bound` alone does not. `HP_RAG_EMBEDDING_DP_EPSILON` and
+  `HP_RAG_OUTPUT_DP_EPSILON` environment variables now override the epsilon
+  defaults (still `1.0` unless set) so an epsilon sweep can be run without
+  editing code. These are distinct from the existing production
+  `HP_RAG_DP_OUTPUT_EPSILON`/`HP_RAG_DP_OUTPUT_BUDGET_EPSILON` variables that
+  configure `ProtectedRuntimeFactory`'s generation path -- see DEVELOPMENT.md.
+  See `PRIVACY.md` and `EXPERIMENTS.md` for the full derivation and a
+  recommended sweep procedure.
+
+Real Enron N=30/seed=42 stagewise measurements (Windows host,
+`qwen2.5:7b-instruct` generation, `bge-base-en-v1.5-gguf` embeddings via
+Ollama, real OpenABE/MinIO/TenSEAL/OpenDP providers,
+`HP_RAG_EMBEDDING_DP_EPSILON`/`HP_RAG_OUTPUT_DP_EPSILON` left at the pre-fix
+default of `1.0`):
+
+| Stage | recall@k | MRR | nDCG | answer EM | answer token F1 | DP budget consumed | mean end-to-end latency |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| E0 | 1.0 | 0.967 | 0.975 | 0.133 | 0.648 | n/a | 2.06 s |
+| E1 | 1.0 | 0.967 | 0.975 | n/a (no generation) | n/a | n/a | n/a |
+| E2 | 0.167 | 0.091 | 0.109 | n/a | n/a | 30.0 | n/a |
+| E3 | 0.2 | 0.065 | 0.098 | n/a | n/a | 30.0 | n/a |
+| E4 | 0.133 | 0.073 | 0.088 | 0.0 | 0.052 | 60.0 | 14.12 s |
+| E5 | 0.2 | 0.064 | 0.097 | 0.0 | 0.074 | 60.0 | 13.37 s |
+
+E1-E3 never invoke generation by design (only `baseline_abe_dp_he_pprg`/E4 and
+`full_hp_rag`/E5 do), so their answer metrics are correctly `NOT_MEASURED`,
+not zero. The DP budget figures match the fix above exactly: E2/E3 consumed
+30.0 (30 chunks x epsilon 1.0 embedding budget); E4/E5 consumed 60.0 (the same
+30.0 embedding budget plus a separate 30.0 output-privacy budget for the 30
+generated answers).
+
+Files changed: `hp_rag/retrieval/dense/ollama.py`,
+`baselines/common/embeddings.py`, `tests/unit/test_embeddings.py`,
+`evaluation/stagewise/runner.py`, `experiments/hp_rag/workload.py`.
+
+Verification: **no automated test suite was run against these fixes from this
+session's environment** -- the shell used to inspect and patch the repository
+in this session does not carry the project's Python virtual environment, so
+each fix was syntax-checked with `ast.parse` only, and correctness was
+confirmed operationally by the real Enron N=30 E0-E5 run completing without
+errors and with internally consistent DP-budget arithmetic. This entry does
+**not** claim the pytest suite passes. The user should run (at minimum)
+`python -m pytest tests/evaluation/test_enron_and_workload_branches.py
+tests/evaluation/test_ablations.py -q`, and ideally the full suite, before
+treating this as a stable checkpoint. See `TEST_STATUS.md`.
+
+Known issues / remaining work:
+
+- FinanceBench E4/E5 have not been rerun under the credential fix (the fix is
+  dataset-agnostic, applying to both datasets through the same
+  `run_real_variant()`, but no confirming FinanceBench E4/E5 run has been
+  observed yet).
+- The embedding-DP epsilon=1.0 default still collapses retrieval recall for
+  both datasets; no epsilon-sweep result has been recorded yet to identify a
+  usable operating point. See `EXPERIMENTS.md` "Recommended embedding-DP
+  epsilon sweep".
+- The module-benchmark live mode (`evaluation.stagewise.module_benchmark
+  --mode live`) still has no `--live-adapter` factory implemented anywhere in
+  the repository; it remains unusable beyond `--mode fixture`.
 
 ## Dataset-agnostic retrieval and FinanceBench upgrade — 2026-08-30
 

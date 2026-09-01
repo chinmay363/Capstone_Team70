@@ -1,6 +1,15 @@
 # Test Status
 
-Last local run: 2026-08-30
+Last local run: 2026-08-30 (full suite). **Not yet re-run since the
+2026-09-01 Phase 21 stagewise fixes** (embedding truncation, reporting glob,
+DP budget sizing, per-item IAM credential re-issuance, configurable DP
+epsilon -- see CHANGELOG.md/IMPLEMENTATION_STATUS.md 2026-09-01 entries).
+Those fixes were syntax-checked with `ast.parse` and verified operationally
+by a real Enron N=30 E0-E5 stagewise run completing without error, but the
+pytest suite below has not confirmed no regression. Run at minimum
+`python -m pytest tests/evaluation/test_enron_and_workload_branches.py
+tests/evaluation/test_ablations.py -q` (targets the changed modules), and
+ideally the full suite, before treating 2026-09-01 as a verified checkpoint.
 
 ```powershell
 $env:PYTEST_DISABLE_PLUGIN_AUTOLOAD='1'

@@ -84,3 +84,27 @@
   controlled re-ingestion after restart. The current desktop session also
   cannot access WSL OpenABE (`E_ACCESS_DENIED`), so live envelope verification
   must be rerun after host access is restored.
+- The Phase 21 embedding-DP default (`epsilon=1.0`, `clipping_bound=1.0`,
+  `sensitivity=1.0`) was measured (2026-09-01, real Enron N=30) to collapse
+  retrieval recall from 1.0 to roughly 0.17-0.2: this project's actual
+  bge-base-en-v1.5 embeddings have L1 norm approximately 21.5 despite unit L2
+  norm, so the mean per-dimension Laplace noise at epsilon=1.0 is roughly
+  700x the surviving per-dimension clipped signal. This is expected behavior
+  of a correctly implemented pure-epsilon-DP vector-Laplace mechanism at a
+  strict epsilon, not a mechanism defect, and it propagates into every
+  downstream E3-E5 answer-quality metric because generation runs on
+  incorrectly-ranked retrieved context. Epsilon is now runtime-configurable
+  (`HP_RAG_EMBEDDING_DP_EPSILON`, `HP_RAG_OUTPUT_DP_EPSILON`) so this can be
+  swept, but no epsilon has yet been identified and confirmed to restore
+  usable retrieval quality; see `EXPERIMENTS.md` "Recommended embedding-DP
+  epsilon sweep".
+- Phase 21's per-item IAM token re-issuance (2026-09-01 fix) only addresses
+  the stagewise experiment adapter's own token lifecycle; it is not a general
+  statement about production IAM token TTL behavior under load, which has not
+  been separately load-tested.
+- This session's four Phase 21 bug fixes (embedding truncation, reporting
+  glob, DP budget sizing, per-item credential re-issuance, configurable DP
+  epsilon) were verified operationally by a real Enron N=30 E0-E5 run
+  completing without error, not by re-running the automated test suite from
+  this session's environment. A local pytest run has not yet confirmed no
+  regression; see `TEST_STATUS.md`.

@@ -10,6 +10,33 @@ privacy level selects epsilon, clipping bound, and sensitivity for each
 embedding operation. Pure Laplace releases report delta `0.0`; configurable
 delta capacity is not presented as an approximate-DP guarantee.
 
+**Measured epsilon/utility characteristic (2026-09-01, Phase 21 stagewise
+Enron N=30).** The mechanism L1-clips each embedding to `clipping_bound`,
+then adds i.i.d. Laplace(scale = `sensitivity / epsilon`) noise to every
+dimension. Measuring this project's actual bge-base-en-v1.5 output (500
+vectors, 768 dimensions, `index/stagewise_enron_e0/enron_embeddings.npy`)
+found L2 norm exactly 1.0 (the model normalizes it) but L1 norm approximately
+21.5. At the previously hardcoded `clipping_bound=1.0`, `sensitivity=1.0`,
+`epsilon=1.0`, every embedding was L1-clipped to roughly 1/21.5 of its true
+magnitude before noise was added, and the mean per-dimension Laplace noise
+magnitude was approximately 700x the mean per-dimension clipped-signal
+magnitude -- effectively replacing the embedding with near-pure noise. This
+was measured as a retrieval recall collapse from 1.0 (E0/E1, no DP) to
+roughly 0.17-0.2 once DP is enabled (E2 onward), which then propagates into
+E3-E5 answer quality since the LLM is given the wrong retrieved context.
+Because `sensitivity` is kept equal to `clipping_bound` in this
+configuration, scaling both together does not change the noise-to-signal
+ratio -- only `epsilon` does. This is not a mechanism defect: pure epsilon-DP
+is being correctly applied; `epsilon=1.0` is simply an extremely strict
+(high-noise) operating point for a 768-dimension vector-Laplace release at
+this embedding scale. The Phase 21 experiment adapter's epsilon is now
+runtime-configurable (`HP_RAG_EMBEDDING_DP_EPSILON`,
+`HP_RAG_OUTPUT_DP_EPSILON`; default `1.0`, unchanged unless set) specifically
+so an epsilon sweep can be run and a real privacy/utility trade-off curve
+reported, rather than treating one collapsed data point as representative.
+No production `ProtectedRuntimeFactory` default was changed by this
+finding.
+
 Only privacy-service-issued, attested protected embeddings may enter the
 HP-RAG FAISS index. Query budgets are separate from embedding budgets. Current
 query handling minimizes persistence with a keyed reference but does not claim

@@ -86,3 +86,37 @@ read-only.
 credential so an injected external verifier can issue an IAM token. Every
 other allow-listed route authenticates through IAM and, where required, PEP.
 This corrects route ordering without adding a backend authorization bypass.
+
+## AD-012 — Per-item credential re-issuance in the Phase 21 experiment loop
+
+`run_real_variant()` previously issued one 5-minute IAM bearer token before
+its entire N-item protected loop and reused it for every
+`context.reconstruct()`/`generation.generate()` call. A sufficiently long
+real-generation run (E4/E5, observed 13-19 s/item at N=30) could outlast
+that single token and fail the whole stage with `AuthenticationError:
+Credential has expired.` rather than any per-item failure. The loop now
+re-issues a fresh token immediately before each protected-path item,
+mirroring how a real client refreshes an expiring credential rather than
+holding one token for an unbounded run. This decision is scoped to the
+Phase 21 stagewise experiment adapter; production IAM/`HMACTokenCodec` TTL
+configuration is unchanged.
+
+## AD-013 — Phase 21 DP epsilon is a runtime-configurable research parameter
+
+`experiments/hp_rag/workload.py` hardcoded both `EmbeddingPrivacyConfiguration`'s
+and `OutputPrivacyConfiguration`'s epsilon to `1.0`. This both violated the
+project's own configuration rule (never hard-code epsilon) and concealed a
+measured miscalibration: at epsilon=1.0, the existing L1-clipped
+vector-Laplace mechanism adds noise with mean magnitude roughly 700x the
+surviving per-dimension signal for this project's actual 768-dimension
+bge-base-en-v1.5 embeddings (L2-normalized to 1.0, L1 norm approximately
+21.5), collapsing retrieval recall from 1.0 to roughly 0.17-0.2 from E2
+onward and propagating into E3-E5 answer quality. `HP_RAG_EMBEDDING_DP_EPSILON`
+and `HP_RAG_OUTPUT_DP_EPSILON` environment variables now control these
+values (defaulting to the prior `1.0` for backward compatibility), enabling
+an epsilon sweep to find a usable operating point and to report a genuine
+measured privacy/utility trade-off curve rather than a single collapsed data
+point. These are distinct from the existing production
+`HP_RAG_DP_OUTPUT_EPSILON`/`HP_RAG_DP_OUTPUT_BUDGET_EPSILON` variables that
+configure `ProtectedRuntimeFactory`'s generation path -- see DEVELOPMENT.md.
+See `PRIVACY.md` for the full derivation.
