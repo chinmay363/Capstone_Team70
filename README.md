@@ -40,6 +40,12 @@ python -m hp_rag.api bootstrap-users
 python -m hp_rag.api serve
 ```
 
+The first `serve` prepares the configured protected dataset through the real
+ingestion path; compatible later starts reuse the manifest, encrypted MinIO
+records, and persisted DP-protected FAISS snapshot. Check `GET /api/health`
+before querying. Use `python -m hp_rag.api serve --rebuild` only for an
+intentional corpus/configuration change.
+
 Then, in `frontend/`, set `HP_RAG_BACKEND_URL=http://127.0.0.1:8000` and run
 `npm run dev`. The complete copy-paste setup, demo users, provider startup,
 workflow, reset, shutdown, and troubleshooting instructions are in

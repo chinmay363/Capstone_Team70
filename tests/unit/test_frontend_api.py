@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from hp_rag.api import ApiRequest, FrontendApiService, FrontendHttpApplication
+from hp_rag.api.preparation import BackendReadiness
 from hp_rag.domain.models import ClearanceLevel, ContextCitation, GenerationResult, Role, User
 from hp_rag.exceptions import AuthorizationDeniedError
 
@@ -97,6 +98,17 @@ def test_login_route_is_the_only_route_that_does_not_require_a_bearer_token() ->
     assert response.status == 200
     assert response.body["user"]["user_id"] == "frontend-user"
     assert isinstance(response.body["access_token"], str)
+
+
+def test_health_exposes_readiness_and_query_is_not_ready_before_bootstrap() -> None:
+    value, _ = service()
+    readiness = BackendReadiness(); value._readiness = readiness
+    application = FrontendHttpApplication(value)
+    health = application.handle(ApiRequest("GET", "/health", {}))
+    assert health.status == 503 and health.body["status"] == "INITIALIZING"
+    readiness.ready()
+    health = application.handle(ApiRequest("GET", "/health", {}))
+    assert health.status == 200 and health.body["status"] == "READY"
 
 
 def test_non_admin_document_list_is_denied_by_backend_not_frontend_role_hint() -> None:

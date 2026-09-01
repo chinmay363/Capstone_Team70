@@ -301,7 +301,9 @@ Production deployments still inject their own services. The explicit local-demo 
 
 ## 10. Backend/API local-demo launcher
 
-`python -m hp_rag.api serve` is the development-only backend process. It loads `Settings`, requires the local-demo marker, loads generated local `RuntimeSecrets`, validates provider configuration, creates the real MinIO client/bucket, verifies local Ollama models and the containerized OpenABE authority setup, composes `ProtectedRuntimeFactory`, binds `FrontendHttpApplication` to `127.0.0.1:<HP_RAG_APPLICATION_PORT>`, and calls `serve_forever()` until `Ctrl+C`.
+`python -m hp_rag.api serve` is the development-only backend process. It loads `Settings`, requires the local-demo marker, loads generated local `RuntimeSecrets`, validates provider configuration, creates the real MinIO client/bucket, verifies local Ollama models and the containerized OpenABE authority setup, and composes `ProtectedRuntimeFactory`. Before binding the HTTP server, it validates the non-secret protected-corpus manifest. On a fresh local state it ingests the configured dataset through the real continual-ingestion path; on a compatible repeat start it reuses the encrypted MinIO records and persisted DP-protected FAISS snapshot without re-encrypting or re-embedding. It then binds `FrontendHttpApplication` to `127.0.0.1:<HP_RAG_APPLICATION_PORT>` and calls `serve_forever()` until `Ctrl+C`.
+
+`GET /api/health` exposes `INITIALIZING`, `READY`, or `FAILED`; `/api/query` is unavailable until the corpus is `READY`. If the stored dataset/configuration/fingerprint is incompatible, startup fails closed. Use `python -m hp_rag.api serve --rebuild` only to explicitly supersede the protected corpus with new document versions.
 
 The API contract includes `/api/auth/login`, `/api/query`, and administrator routes for documents, users, policies, monitoring, audit, security, deletion, and lifecycle operations. Every real protected operation must pass backend IAM/policy enforcement; frontend roles are UX only.
 

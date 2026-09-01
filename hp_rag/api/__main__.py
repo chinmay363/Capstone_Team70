@@ -21,7 +21,8 @@ def _parser() -> argparse.ArgumentParser:
     bootstrap.add_argument("--reset-secrets", action="store_true", help="Replace local runtime secrets and invalidate existing sessions.")
     users = commands.add_parser("bootstrap-users", help="Interactively create hashed local demo credentials.")
     users.add_argument("--reset", action="store_true", help="Replace the existing local demo identities and credentials.")
-    commands.add_parser("serve", help="Start the real protected backend at 127.0.0.1:<configured port>.")
+    serve = commands.add_parser("serve", help="Start the real protected backend at 127.0.0.1:<configured port>.")
+    serve.add_argument("--rebuild", action="store_true", help="Explicitly supersede the configured protected corpus after compatibility changes.")
     return parser
 
 
@@ -42,7 +43,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if command != "serve":
             raise ValueError("Unknown local demo command.")
-        application = build_local_demo_application(settings)
+        application = build_local_demo_application(settings, rebuild=arguments.rebuild)
         server = serve(application, host="127.0.0.1", port=settings.application_port)
         print(f"HP-RAG local demo backend listening on http://127.0.0.1:{settings.application_port}")
         try:

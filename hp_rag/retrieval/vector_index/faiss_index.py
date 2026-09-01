@@ -115,6 +115,10 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         record = self._records.get(chunk_id)
         return None if record is None else record[0]
 
+    def indexed_chunk_ids(self) -> tuple[str, ...]:
+        """Return non-content identities for persistent-state integrity checks."""
+        return tuple(self._records)
+
     def candidate_vectors(self, candidates: Sequence[CandidateChunk]) -> dict[str, tuple[float, ...]]:
         """Return only current DP-protected vectors for an ANN candidate set."""
         result: dict[str, tuple[float, ...]] = {}
