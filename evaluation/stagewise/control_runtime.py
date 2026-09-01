@@ -28,6 +28,7 @@ from evaluation.stagewise.stages import Stage, definition_for
 from hp_rag.audit import AuditIntegrityService, AuditService, InMemoryAuditRepository, MonitoringService, ObservabilityService
 from hp_rag.classification import ChunkClassificationService, ClassificationPolicy, EntityPIIDetector, PIIDetectionAggregator, RegexPIIDetector, RuleBasedSensitivityClassifier
 from hp_rag.domain.models import CandidateChunk, ClearanceLevel, Document, GenerationRequest, PrivacyBudget, PrivacyLevel, RetrievalRequest, Role, SensitivityLevel, User
+from hp_rag.core.exceptions import KeyUnavailableError, ResourceNotFoundError
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
@@ -35,6 +36,7 @@ from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, InMemoryUserRepository
 from hp_rag.ingestion import ChunkingConfiguration, DocumentIngestionService, TextChunker
 from hp_rag.kma import InMemoryProtectedKeyRepository, KeyManagementService, LocalFileMasterKeyProvider
+from hp_rag.lifecycle.continual import DocumentVersionState, InMemoryDocumentVersionRepository
 from hp_rag.policy import AuthorizationGrantIssuer, InMemoryPolicyRepository, PolicyAssignmentConfiguration, PolicyAssignmentService, PolicyEnforcementPoint, PolicyInformationPoint, RuleBasedPolicyEngine
 from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
@@ -49,6 +51,30 @@ class CumulativeStageResult:
     metrics: dict[str, float]
     evidence: ExecutionEvidence
     configuration: dict[str, Any]
+
+
+STAGEWISE_CREDENTIAL_TTL = timedelta(minutes=5)
+
+
+@dataclass(frozen=True, slots=True)
+class StagewiseEvaluationCredentialSession:
+    """Issue short-lived opaque credentials only for one isolated stage run."""
+
+    iam: IAMService
+    user_id: str
+    ttl_seconds: int = int(STAGEWISE_CREDENTIAL_TTL.total_seconds())
+    scope: str = "stagewise_evaluation"
+    refresh_strategy: str = "per_query_and_lifecycle_operation"
+
+    def issue_fresh(self) -> str:
+        return self.iam.issue_token(self.user_id).access_token
+
+    def metadata(self) -> dict[str, str | int]:
+        return {
+            "credential_scope": self.scope,
+            "credential_refresh_strategy": self.refresh_strategy,
+            "credential_ttl_seconds": self.ttl_seconds,
+        }
 
 
 class _RawCandidates:
@@ -226,25 +252,43 @@ def _run_control(
         if stage in {Stage.E3, Stage.E4, Stage.E5}:
             candidate_retrieval = SecureRetrievalService(QueryProtectionService(secrets.token_bytes(32)), protected_index, TenSEALCKKSProvider(values.shape[1]), observability=observability)
             used.update({"ckks": True, "reranking": True})
-        iam = IAMService(InMemoryUserRepository((user,)), HMACTokenCodec(secrets.token_bytes(32), "stagewise", timedelta(minutes=5)), observability)
-        credential = iam.issue_token(user.user_id).access_token
-        context = ContextReconstructionService(iam, candidate_retrieval, pep, storage, policies, observability)
+        # A new IAM service and signing key are created for every isolated
+        # stage. Credentials are refreshed per query below and never persist
+        # or cross an E-stage boundary.
+        iam = IAMService(
+            InMemoryUserRepository((user,)),
+            HMACTokenCodec(secrets.token_bytes(32), "stagewise", STAGEWISE_CREDENTIAL_TTL),
+            observability,
+        )
+        credentials = StagewiseEvaluationCredentialSession(iam, user.user_id)
+        versions = InMemoryDocumentVersionRepository() if stage is Stage.E5 else None
+        if versions is not None:
+            for document in corpus.documents:
+                versions.save(DocumentVersionState(document.dataset, document.document_id, active_version=document.version, status="active"))
+        context = ContextReconstructionService(iam, candidate_retrieval, pep, storage, policies, observability, versions=versions)
         generation = None
         if stage in {Stage.E4, Stage.E5}:
-            output_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), PrivacyBudgetManager((PrivacyBudget("output:enron", "output", 1000.0),), observability), OutputPrivacyConfiguration(1.0, 3, 4000), observability=observability)
+            output_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), PrivacyBudgetManager((PrivacyBudget(f"output:{corpus.dataset}", "output", 1000.0),), observability), OutputPrivacyConfiguration(1.0, 3, 4000), observability=observability)
             generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model), output_privacy, observability)
         recall: list[float] = []; reciprocal: list[float] = []; exact: list[float] = []; f1: list[float] = []
+        generated_with_citations = 0
         for position, item in enumerate(corpus.questions):
             vector = timed("query_embedding", lambda item=item, position=position: embeddings.embed_query(corpus.dataset, f"stagewise-{position}", item.question))
             request = RetrievalRequest(f"stagewise-{position}", user, item.question, corpus.dataset, "research", 5)
             retrieval = timed("retrieval_search", lambda: candidate_retrieval.retrieve(request, vector))
+            credential = credentials.issue_fresh()
             reconstructed = timed("context_reconstruction", lambda: context.reconstruct(request, credential, retrieval))
             rank = next((n for n, chunk_id in enumerate(reconstructed.authorized_chunk_ids, 1) if chunk_id.startswith(f"{gold_by_question[item.question_id]}:")), None)
             recall.append(float(rank is not None)); reciprocal.append(0.0 if rank is None else 1.0 / rank)
             if generation is not None:
                 result = timed("generation_pprg", lambda: generation.generate(request, credential, vector))
+                if not result.citations:
+                    raise RuntimeError("Stagewise E4/E5 generation produced no authorized citations.")
+                generated_with_citations += 1
                 exact.append(float(result.answer.strip().lower() == answers[item.question_id].strip().lower())); f1.append(_f1(result.answer, answers[item.question_id]))
         if stage in {Stage.E4, Stage.E5}:
+            if generated_with_citations != len(corpus.questions):
+                raise RuntimeError("Stagewise E4/E5 did not execute authorized generation and citation creation for every question.")
             used.update({"authorized_generation": True, "pprg": True, "output_privacy": True, "citations": True})
         if stage is Stage.E5:
             # Audit/monitoring are real observability calls made by the services
@@ -253,17 +297,60 @@ def _run_control(
             from hp_rag.deletion import DeletionService, InMemoryDeletionOperationRepository
             from hp_rag.domain.models import DeletionRequest
             deletion = DeletionService(iam, pep, policies, storage, protected_index, kma, InMemoryDeletionOperationRepository(), observability)
-            timed("deletion_lifecycle", lambda: deletion.delete(DeletionRequest("stagewise-delete", user.user_id, corpus.dataset, corpus.documents[-1].document_id, "post-evaluation lifecycle verification"), credential))
+            deletion_document = corpus.documents[-1]
+            deletion_request = DeletionRequest("stagewise-delete", user.user_id, corpus.dataset, deletion_document.document_id, "post-evaluation lifecycle verification")
+            # Retain only ephemeral grants for the explicit post-deletion
+            # cryptographic-erasure check. No plaintext or credential is ever
+            # stored in a result artifact.
+            deletion_grants = {
+                chunk.chunk_id: pep.authorize(user, chunk, {"dataset": corpus.dataset, "purpose": "research", "request_id": deletion_request.request_id}, policies.get(chunk.access_policy_id or ""))
+                for chunk in chunks if chunk.document_id == deletion_document.document_id
+            }
+            deletion_result = timed("deletion_lifecycle", lambda: deletion.delete(deletion_request, credentials.issue_fresh()))
+            deletion_verification = deletion.verify(deletion_request.request_id)
+            versions.save(DocumentVersionState(corpus.dataset, deletion_document.document_id, status="deleted", request_id=deletion_request.request_id))
+            stale_references = sum(protected_index.metadata_for(chunk_id) is not None for chunk_id in deletion_result.deleted_chunk_ids)
+            post_deletion_decryptions = 0
+            for chunk_id, grant in deletion_grants.items():
+                try:
+                    storage.decrypt_authorized(chunk_id, grant)
+                except (ResourceNotFoundError, KeyUnavailableError):
+                    continue
+                post_deletion_decryptions += 1
+            stale_request = RetrievalRequest("stagewise-post-deletion", user, "post deletion verification", corpus.dataset, "research", 1)
+            stale_candidate = CandidateChunk(deletion_result.deleted_chunk_ids[0], 1.0, "stagewise-stale-reference")
+            stale_result = ProtectedRetrieval(
+                ProtectedQuery(stale_request.request_id, user.user_id, corpus.dataset, "research", 1, "stagewise-stale-reference", None),
+                (stale_candidate,), (stale_candidate,),
+            )
+            post_deletion_context = context.reconstruct(stale_request, credentials.issue_fresh(), stale_result)
+            audit_ok = timed("audit_chain_verification", audit_repository.verify_integrity)
+            expected_audit_events = {
+                "LOGIN_SUCCESS", "DOCUMENT_ACCESSED", "LLM_GENERATION",
+                "DOCUMENT_DELETION_REQUESTED", "DOCUMENT_DELETED", "DELETION_VERIFIED",
+            }
+            observed_audit_events = {event.event_type for event in audit_repository.iter_events()}
+            metrics_e5 = {
+                "audit_event_coverage": len(expected_audit_events & observed_audit_events) / len(expected_audit_events),
+                "audit_chain_verification_success": float(audit_ok),
+                "post_deletion_retrieval_rate": float(bool(post_deletion_context.authorized_chunk_ids)),
+                "post_deletion_decryption_success_rate": post_deletion_decryptions / len(deletion_grants),
+                "stale_index_reference_rate": stale_references / len(deletion_result.deleted_chunk_ids),
+            }
+            if not deletion_verification.verified or versions.is_retrievable(corpus.dataset, deletion_document.document_id, deletion_document.version) or post_deletion_decryptions or post_deletion_context.authorized_chunk_ids or stale_references:
+                raise RuntimeError("Stagewise E5 post-deletion verification did not fail closed.")
             used.update({"audit": True, "monitoring": True, "revocation": True, "deletion": True, "lifecycle": True})
         evidence = ExecutionEvidence(used, {"retrieval_search": "candidate retrieval only", "context_reconstruction": "IAM authentication plus PEP, KMA, CP-ABE decrypt", "generation_pprg": "authorized generation plus output privacy", "deletion_lifecycle": "post-scoring lifecycle verification"}, corpus.corpus_fingerprint, corpus.chunk_ids_sha256)
         metrics = _means(timings) | {"retrieval_recall_at_k": sum(recall) / len(recall), "retrieval_mrr": sum(reciprocal) / len(reciprocal)}
         if exact:
             metrics |= {"answer_exact_match": sum(exact) / len(exact), "answer_token_f1": sum(f1) / len(f1)}
+        if stage is Stage.E5:
+            metrics |= metrics_e5
         return CumulativeStageResult(metrics, evidence, _configuration(corpus, embedding_model, generation_model, values.shape[1]))
 
 
 def _configuration(corpus: CanonicalStagewiseCorpus, embedding_model: str, generation_model: str, dimension: int) -> dict[str, Any]:
-    return {"source_corpus_version": corpus.source_corpus_version, "corpus_fingerprint": corpus.corpus_fingerprint, "chunking": corpus.chunking, "chunk_id_scheme": corpus.chunk_id_scheme, "embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama", "generator_model": generation_model, "top_k": 5, "retrieval_backend": "dense_only", "retrieval_mode": "canonical_stagewise_control"}
+    return {"source_corpus_version": corpus.source_corpus_version, "corpus_fingerprint": corpus.corpus_fingerprint, "chunking": corpus.chunking, "chunk_id_scheme": corpus.chunk_id_scheme, "embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama", "generator_model": generation_model, "top_k": 5, "retrieval_backend": "dense_only", "retrieval_mode": "canonical_stagewise_control", "credential_scope": "stagewise_evaluation", "credential_refresh_strategy": "per_query_and_lifecycle_operation", "credential_ttl_seconds": int(STAGEWISE_CREDENTIAL_TTL.total_seconds())}
 
 
 def main(argv: Sequence[str] | None = None) -> int:

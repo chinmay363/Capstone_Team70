@@ -284,6 +284,7 @@ def _run_enron_parity_control(stage: Stage, manifest: EvaluationManifest, output
     aliases = {
         "retrieval_search": "retrieval_search_latency_seconds", "context_reconstruction": "context_reconstruction_latency_seconds",
         "generation": "generation_latency_seconds", "generation_pprg": "pprg_latency_seconds",
+        "deletion_lifecycle": "deletion_latency_seconds", "audit_chain_verification": "audit_latency_seconds",
     }
     for name, value in result.metrics.items():
         mapped = aliases.get(name, name)
@@ -306,7 +307,7 @@ def _run_financebench_parity_control(stage: Stage, manifest: EvaluationManifest,
     )
     validate_execution(stage, result.evidence)
     metrics = _reserved_metrics(stage, status="NOT_MEASURED", reason="The cumulative executor did not emit this metric.")
-    aliases = {"retrieval_search": "retrieval_search_latency_seconds", "context_reconstruction": "context_reconstruction_latency_seconds", "generation": "generation_latency_seconds", "generation_pprg": "pprg_latency_seconds"}
+    aliases = {"retrieval_search": "retrieval_search_latency_seconds", "context_reconstruction": "context_reconstruction_latency_seconds", "generation": "generation_latency_seconds", "generation_pprg": "pprg_latency_seconds", "deletion_lifecycle": "deletion_latency_seconds", "audit_chain_verification": "audit_latency_seconds"}
     for name, value in result.metrics.items():
         mapped = aliases.get(name, name)
         if mapped in metrics:
