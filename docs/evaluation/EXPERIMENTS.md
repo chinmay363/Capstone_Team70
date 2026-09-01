@@ -52,11 +52,11 @@ FinanceBench N=30 E0-E3 also completed under the same fixes on the same
 host/session; FinanceBench E4/E5 were still `BLOCKED` (pre-credential-fix)
 as of the last observed run and have not yet been rerun.
 
-### Recommended embedding-DP epsilon sweep (not yet run)
+### Embedding-DP epsilon sweep — run 2026-09-01
 
-E2 is retrieval-only (no Ollama generation call), so it is the fast, cheap
-way to find where `retrieval_recall_at_k` recovers before committing to a
-full E0-E5 rerun at a chosen epsilon:
+E2 is retrieval-only (no Ollama generation call), so it was used as the
+fast, cheap way to find where `retrieval_recall_at_k` recovers, before
+committing to a full E0-E5 rerun at a chosen epsilon:
 
 ```powershell
 $model = 'hf.co/CompendiumLabs/bge-base-en-v1.5-gguf:latest'
@@ -71,13 +71,108 @@ foreach ($eps in 1, 5, 20, 50, 100, 250) {
 }
 ```
 
-Each epsilon needs its own `--output-root`: the same manifest SHA-256 recurs
-across epsilon values (the manifest depends on dataset/n/seed, not epsilon),
-so the runner's immutable-artifact guard refuses to silently overwrite a
-prior differently-valued result under the same output root. Record the
-resulting `retrieval_recall_at_k` per epsilon here once run, then rerun the
-full E0-E5 ladder at the smallest epsilon that restores acceptable recall so
-the final reported numbers are both usable and honestly epsilon-labeled.
+Each epsilon used its own `--output-root` (`results/stagewise/eps-sweep/eps<N>/enron/E2.json`)
+because the manifest SHA-256 recurs across epsilon values (the manifest
+depends on dataset/n/seed, not epsilon) and the runner's immutable-artifact
+guard refuses to silently overwrite a prior differently-valued result under
+the same output root. All six runs reported `run_status: COMPLETED`:
+
+| epsilon | recall@k | MRR | nDCG | DP budget consumed |
+|---:|---:|---:|---:|---:|
+| 1 | 0.267 | 0.149 | 0.178 | 30.0 |
+| 5 | 0.100 | 0.057 | 0.067 | 150.0 |
+| 20 | 0.067 | 0.023 | 0.034 | 600.0 |
+| 50 | 0.200 | 0.105 | 0.128 | 1500.0 |
+| 100 | 0.333 | 0.179 | 0.217 | 3000.0 |
+| 250 | 0.633 | 0.389 | 0.449 | 7500.0 |
+
+Recall trends upward with epsilon but not monotonically (eps=1 outperforms
+eps=5/20), and even eps=250 -- an epsilon far too large to defend as
+differentially private -- only reaches 0.633, well short of E1's 1.0. Both
+observations were investigated further; see the diagnostic below, which
+found the non-monotonicity is per-run Laplace sampling variance at N=30
+(reproduced with a different dip location on an independent rerun) rather
+than a defect, and that recall does not fully recover even at very large
+epsilon because of a real mechanism/embedding-geometry mismatch, not a bug.
+`DP budget consumed` is the aggregate of 30 independently-protected
+per-chunk releases from a shared budget pool (`30 x epsilon`), not the
+epsilon exposure of any single individual's data -- see `PRIVACY.md`.
+
+No epsilon from this sweep was adopted as a new default and the full E0-E5
+ladder has not been rerun at a non-default epsilon; the finding was
+documented as a measured limitation instead (see below and `LIMITATIONS.md`).
+
+### DP recall-collapse diagnostic: normalization hypothesis ruled out — 2026-09-01
+
+An external review of the epsilon sweep above raised the possibility that
+the E2 recall collapse was not purely an epsilon/utility tradeoff but an
+implementation defect -- specifically: double perturbation of document or
+query embeddings, a missing L2-normalization step in
+`FaissProtectedVectorIndex` (it uses raw `faiss.IndexFlatIP`, unlike the
+E0/E1 baseline path which explicitly `faiss.normalize_L2()`s both corpus and
+query vectors), or a miscalibrated sensitivity/clipping bound distinct from
+epsilon itself.
+
+`scripts/diagnostics/dp_normalization_diagnostic.py` (TEST-ONLY, not part of
+any production code path; retrieval-only, no MinIO/ABE/KMA/generation) was
+built to check each hypothesis directly against the real Enron N=30/seed=42
+manifest (`results/stagewise/enron/E0.json`) using the project's real
+ingestion, `OllamaEmbeddingProvider`, `OpenDPEmbeddingPrivacyProvider`, and
+`FaissProtectedVectorIndex` classes, run against `top_k=5` (matching the
+real stagewise E2-E5 configuration):
+
+```
+Loaded 30 question IDs from results\stagewise\enron\E0.json
+Prepared 30 chunks from 30 documents
+Original embedding norms -- mean L1: 21.573, mean L2: 1.00000
+E1 baseline (sanity check, should be high): recall@5 = 1.000
+IDENTITY_DP (zero noise, clip + unnormalized search only): recall@5 = 1.000, top-5 overlap vs E1 = 0.900, mean cosine(original, protected) = 1.000000
+eps=1       CURRENT(unnormalized, real code path): recall@5=0.233 mrr=0.092 | NORMALIZED(same vectors, L2-normalized): recall@5=0.200 mrr=0.080 | mean cosine(orig,protected)=0.003425
+eps=5       CURRENT(unnormalized, real code path): recall@5=0.267 mrr=0.098 | NORMALIZED(same vectors, L2-normalized): recall@5=0.267 mrr=0.096 | mean cosine(orig,protected)=0.014884
+eps=20      CURRENT(unnormalized, real code path): recall@5=0.267 mrr=0.164 | NORMALIZED(same vectors, L2-normalized): recall@5=0.267 mrr=0.154 | mean cosine(orig,protected)=0.021274
+eps=50      CURRENT(unnormalized, real code path): recall@5=0.167 mrr=0.059 | NORMALIZED(same vectors, L2-normalized): recall@5=0.167 mrr=0.052 | mean cosine(orig,protected)=0.061101
+eps=100     CURRENT(unnormalized, real code path): recall@5=0.300 mrr=0.162 | NORMALIZED(same vectors, L2-normalized): recall@5=0.300 mrr=0.168 | mean cosine(orig,protected)=0.129168
+eps=250     CURRENT(unnormalized, real code path): recall@5=0.533 mrr=0.295 | NORMALIZED(same vectors, L2-normalized): recall@5=0.533 mrr=0.317 | mean cosine(orig,protected)=0.294295
+```
+
+**Findings.**
+
+- *Double perturbation*: ruled out by code inspection. Each chunk is
+  protected exactly once; query vectors are never passed through the DP
+  provider at all.
+- *Missing FAISS normalization*: a real, confirmed asymmetry versus E0/E1,
+  but empirically **not** the cause of the collapse. The `IDENTITY_DP`
+  branch (real L1 clip, zero Laplace noise, run through the real
+  unnormalized `FaissProtectedVectorIndex` search path) reached
+  `recall@5 = 1.000` with `cosine(original, protected) = 1.000000` exactly
+  (L1 clipping is a uniform positive rescale, so it cannot change ranking
+  direction). At every swept epsilon, `NORMALIZED` (same noised vectors,
+  L2-normalized) and `CURRENT` (same vectors, unnormalized -- the real code
+  path) produced statistically indistinguishable recall/MRR. Because
+  clipping forces every vector to nearly the same L1 norm, raw inner product
+  and cosine similarity rank candidates almost identically in this
+  pipeline. `FaissProtectedVectorIndex` should still gain normalization for
+  correctness and robustness against future embedding models where this
+  near-uniformity may not hold, but it is not fixing the recall collapse.
+- *Sensitivity/clipping-bound miscalibration as a separate bug*: not
+  supported; confirms the epsilon-calibration finding's math that, because
+  `sensitivity == clipping_bound` in this project's configuration, the
+  signal-to-noise ratio is a function of epsilon alone.
+- *Root cause*: the L1-clip vector-Laplace mechanism is a poor fit for this
+  project's actual 768-dimension, L2-normalized embedding geometry, not an
+  implementation defect. Even at epsilon=250, `mean cosine(original,
+  protected) = 0.294` -- still far from 1.0 at an epsilon too large to
+  defend as privacy-preserving.
+- *Non-monotonicity*: sampling noise, not a systematic defect. This
+  diagnostic run (fresh random Laplace draws) dipped at epsilon=50
+  (`recall@5 = 0.167`); the earlier sweep above (different draws) dipped at
+  epsilon=5-20 instead. A real implementation defect would be expected to
+  reproduce at a consistent epsilon; the dip moving between independent runs
+  is the signature of small-sample (N=30) per-chunk Laplace draw variance.
+
+No production code was changed as a result of this diagnostic. See
+`RESEARCH_NOTES.md` for the full write-up and `LIMITATIONS.md` for the
+tracked limitation.
 
 ## Phase 22 performance and scalability — 2026-08-25
 

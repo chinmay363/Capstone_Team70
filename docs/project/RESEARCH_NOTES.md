@@ -88,3 +88,74 @@ assumed one).
   current L1-bounded vector Laplace mechanism, would need a smaller absolute
   epsilon to reach the same retrieval utility, given this project's
   embeddings are naturally L2-normalized rather than L1-normalized.
+
+## DP recall-collapse diagnostic: normalization hypothesis refuted, epsilon/mechanism confirmed as root cause — 2026-09-01
+
+An external review raised the possibility that the Enron E2 recall collapse
+(see the epsilon-calibration note above) was not purely an epsilon/utility
+tradeoff but an implementation defect -- specifically: double perturbation of
+document or query embeddings, a missing L2-normalization step in
+`FaissProtectedVectorIndex` (which uses raw `faiss.IndexFlatIP`, unlike the
+E0/E1 baseline path which explicitly `faiss.normalize_L2()`s both corpus and
+query vectors), or a miscalibrated sensitivity/clipping bound separate from
+epsilon itself.
+
+A retrieval-only diagnostic script (`scripts/diagnostics/dp_normalization_diagnostic.py`,
+TEST-ONLY, not part of any production code path) was built to check each
+hypothesis directly against the real Enron N=30 manifest
+(`results/stagewise/enron/E0.json`) using the project's real ingestion,
+`OllamaEmbeddingProvider`, `OpenDPEmbeddingPrivacyProvider`, and
+`FaissProtectedVectorIndex` classes. Findings:
+
+- **Double perturbation: ruled out by code inspection.** Each chunk is
+  protected exactly once (`EmbeddingPrivacyService.protect()` called once per
+  chunk in the ingestion loop); query vectors are never passed through the DP
+  provider at all, on any stage.
+- **Missing FAISS normalization: real code-level asymmetry, but empirically
+  refuted as the cause of the collapse.** A TEST-ONLY zero-noise ablation
+  (`_IdentityNoiseDPProvider`: same L1 clip as production, zero Laplace noise)
+  run through the real *unnormalized* `FaissProtectedVectorIndex` search path
+  achieved `recall@5 = 1.000` (matching E1) and `top-5 overlap vs E1 = 0.900`,
+  with `cosine(original, protected) = 1.000000` exactly (L1 clipping is a
+  uniform positive scalar rescale, so it cannot change ranking direction).
+  Separately, at every swept epsilon the NORMALIZED branch (same noised
+  vectors, L2-normalized before indexing/search) produced recall/MRR
+  numbers statistically indistinguishable from the CURRENT (unnormalized,
+  real code path) branch. Both results converge on the same explanation: this
+  project's embeddings are naturally near-uniform in L1 norm after clipping
+  (clipping forces every vector to the same L1 norm by construction), so raw
+  inner product and cosine similarity rank candidates almost identically here.
+  The missing normalization step is a genuine, documented gap
+  (`FaissProtectedVectorIndex` should still be fixed to normalize for
+  correctness and robustness against future embedding models where this
+  near-uniformity may not hold), but it is not what is causing E2-E5's
+  measured recall collapse.
+- **Sensitivity/clipping-bound miscalibration as a separate bug: not
+  supported.** Confirms the epsilon-calibration note's math: because
+  `sensitivity == clipping_bound` in this project's configuration, the
+  signal-to-noise ratio is a function of epsilon alone.
+- **Root cause confirmed: the L1-clip vector-Laplace mechanism is a poor fit
+  for this project's actual 768-dim, L2-normalized embedding geometry**, not
+  an implementation defect. At epsilon=250 (Enron N=30, top_k=5, fresh run):
+  `recall@5 = 0.533`, `mean cosine(original, protected) = 0.294` -- still far
+  from E1's 1.000/1.000 even at an epsilon far too large to defend as
+  privacy-preserving. Recovering full utility under this mechanism would
+  require an epsilon well beyond what is defensible as differentially
+  private, which is itself a legitimate, measured privacy/utility research
+  finding rather than something to engineer around silently.
+- **Non-monotonicity across the epsilon sweep is sampling noise, not a
+  systematic defect.** This diagnostic run (fresh random Laplace draws, its
+  own budget/attestor keys) dipped at epsilon=50 (`recall@5 = 0.167`); the
+  earlier eps-sweep experiment (`results/stagewise/eps-sweep/`, different
+  draws) dipped at epsilon=5-20 instead. A real implementation defect would
+  be expected to reproduce at a consistent epsilon; an inconsistent dip
+  location across independent runs at N=30 is the signature of small-sample
+  variance in a per-chunk Laplace draw, not a bug.
+
+Net effect on the earlier "future study questions" list: the L2-bounded
+(Gaussian/analytic Gaussian) mechanism question is now the most promising
+concrete next step, since the L1-clip-and-Laplace mechanism's poor
+dimensional efficiency (natural L1 norm ~21.5 vs L2 norm 1.0 on a 768-dim
+vector) is now the identified, measured bottleneck rather than a suspected
+one. This has not yet been implemented or decided; no production code has
+been changed as a result of this diagnostic.

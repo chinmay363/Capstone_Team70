@@ -37,6 +37,25 @@ reported, rather than treating one collapsed data point as representative.
 No production `ProtectedRuntimeFactory` default was changed by this
 finding.
 
+A 2026-09-01 diagnostic (`scripts/diagnostics/dp_normalization_diagnostic.py`,
+TEST-ONLY, retrieval-only) investigated whether this recall collapse was
+actually an implementation defect rather than an epsilon/utility tradeoff --
+specifically whether `FaissProtectedVectorIndex`'s use of raw
+`faiss.IndexFlatIP` (it does not L2-normalize document or query vectors,
+unlike the E0/E1 baseline path, which explicitly normalizes both) was the
+cause. A TEST-ONLY zero-noise ablation through the real unnormalized index
+reached `recall@5 = 1.000`, empirically ruling this out: because L1 clipping
+forces every embedding to nearly the same L1 norm, raw inner product and
+cosine similarity rank candidates almost identically here, and normalized
+vs. unnormalized search produced statistically indistinguishable results at
+every swept epsilon. The missing normalization is still a real, tracked gap
+(`LIMITATIONS.md`) worth fixing for robustness against future embedding
+models, but it is not the source of the measured collapse. The confirmed
+cause is the L1-clip vector-Laplace mechanism's dimensional inefficiency for
+this project's L2-normalized, 768-dimension embeddings -- see `EXPERIMENTS.md`
+"DP recall-collapse diagnostic" for the full evidence. This remains an
+open, documented research limitation; the mechanism itself was not changed.
+
 Only privacy-service-issued, attested protected embeddings may enter the
 HP-RAG FAISS index. Query budgets are separate from embedding budgets. Current
 query handling minimizes persistence with a keyed reference but does not claim

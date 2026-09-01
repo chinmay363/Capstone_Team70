@@ -1,10 +1,46 @@
 # Implementation Status
 
 Current Phase: Phase 21 stagewise E0-E5 debugging and real N=30 Enron measurement
-Current Status: Phases 0-22 remain preserved. Four real defects in the Phase 21 stagewise experiment path (experiments/hp_rag/workload.py, evaluation/stagewise/runner.py, hp_rag/retrieval/dense/ollama.py) were found and fixed this session; a full real-provider Enron N=30/seed=42 E0-E5 run now reports COMPLETED at every stage with no BLOCKED artifacts. FinanceBench N=30 E0-E3 completed under the same fixes; FinanceBench E4/E5 remain BLOCKED from before the credential fix and have not yet been rerun.
+Current Status: Phases 0-22 remain preserved. Four real defects in the Phase 21 stagewise experiment path (experiments/hp_rag/workload.py, evaluation/stagewise/runner.py, hp_rag/retrieval/dense/ollama.py) were found and fixed this session; a full real-provider Enron N=30/seed=42 E0-E5 run now reports COMPLETED at every stage with no BLOCKED artifacts. An embedding-DP epsilon sweep (1/5/20/50/100/250) was run and a follow-up TEST-ONLY diagnostic (scripts/diagnostics/dp_normalization_diagnostic.py) confirmed the E2 recall collapse is a genuine DP-mechanism/embedding-geometry limitation, not an implementation defect (double perturbation and missing FAISS normalization were both empirically ruled out as the cause); this is now documented as a measured limitation (AD-014) rather than patched. FinanceBench N=30 E0-E3 completed under the earlier fixes; FinanceBench E4/E5 remain BLOCKED from before the credential fix and have not yet been rerun.
 Last Updated: 2026-09-01
-Last Verified: 2026-09-01 real-provider Enron N=30/seed=42 E0-E5 stagewise run (all COMPLETED; syntax-checked with ast.parse only, automated test suite not re-run from this session -- see TEST_STATUS.md)
-Next Task: Rerun FinanceBench E4/E5 under the fixed credential path; run an embedding-DP epsilon sweep (HP_RAG_EMBEDDING_DP_EPSILON) on Enron E2 to find a usable operating point, then rerun the full E0-E5 ladder at that epsilon; run the local pytest suite to confirm no regression from this session's fixes.
+Last Verified: 2026-09-01 real-provider Enron N=30/seed=42 E0-E5 stagewise run (all COMPLETED; syntax-checked with ast.parse only, automated test suite not re-run from this session -- see TEST_STATUS.md); 2026-09-01 dp_normalization_diagnostic.py run (real Ollama embeddings, real OpenDP/FAISS classes, retrieval-only)
+Next Task: Rerun FinanceBench E4/E5 under the fixed credential path; run the local pytest suite to confirm no regression from this session's fixes; optionally prototype an L2-bounded (Gaussian) DifferentialPrivacyProvider as a separately scoped experiment if better E2-E5 utility at a defensible epsilon is later required (see AD-014, RESEARCH_NOTES.md).
+
+## DP epsilon sweep and recall-collapse diagnostic — 2026-09-01
+
+Status: Investigation complete; documented as a measured limitation, no code
+changed.
+
+- Completed work: ran the embedding-DP epsilon sweep (1/5/20/50/100/250) on
+  Enron E2 (`results/stagewise/eps-sweep/`); built and ran a TEST-ONLY,
+  retrieval-only diagnostic (`scripts/diagnostics/dp_normalization_diagnostic.py`)
+  against the real Enron N=30 manifest to test whether the recall collapse
+  was an implementation defect (double perturbation, missing
+  `FaissProtectedVectorIndex` L2 normalization, or a separate
+  sensitivity/clipping-bound bug) rather than a genuine mechanism/utility
+  tradeoff.
+- Files changed: `scripts/diagnostics/dp_normalization_diagnostic.py`
+  (new, TEST-ONLY). No production `hp_rag`/`experiments` code was modified.
+- Tests completed: the diagnostic script itself is the test instrument; it
+  was run successfully end-to-end against real Ollama embeddings and the
+  real `OpenDPEmbeddingPrivacyProvider`/`FaissProtectedVectorIndex` classes.
+  The project's automated test suite was not affected and was not re-run
+  for this investigation specifically (see `TEST_STATUS.md`).
+- Known issues: `FaissProtectedVectorIndex` still lacks L2 normalization
+  (confirmed real but non-causal for the current collapse; tracked in
+  `LIMITATIONS.md`). No epsilon has been identified that restores full
+  retrieval utility at a defensible privacy level under the current
+  mechanism.
+- Remaining work: optionally prototype an L2-bounded (Gaussian/analytic
+  Gaussian) `DifferentialPrivacyProvider` as a separately scoped experiment;
+  optionally add L2 normalization to `FaissProtectedVectorIndex` for
+  robustness (inside `OpenDPEmbeddingPrivacyProvider.protect_embedding()`
+  before attestation, since `ProtectedEmbeddingAttestor` signs over the
+  exact protected vector values).
+- Next action: see "Next Task" above. See `EXPERIMENTS.md` "Embedding-DP
+  epsilon sweep" / "DP recall-collapse diagnostic", `PRIVACY.md`,
+  `LIMITATIONS.md`, `RESEARCH_NOTES.md`, and `ARCHITECTURAL_DECISIONS.md`
+  AD-014 for the full evidence and reasoning.
 
 ## Stagewise Phase 21 bug fixes and real N=30 Enron measurement — 2026-09-01
 

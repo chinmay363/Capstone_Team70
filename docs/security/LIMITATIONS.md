@@ -93,11 +93,39 @@
   of a correctly implemented pure-epsilon-DP vector-Laplace mechanism at a
   strict epsilon, not a mechanism defect, and it propagates into every
   downstream E3-E5 answer-quality metric because generation runs on
-  incorrectly-ranked retrieved context. Epsilon is now runtime-configurable
-  (`HP_RAG_EMBEDDING_DP_EPSILON`, `HP_RAG_OUTPUT_DP_EPSILON`) so this can be
-  swept, but no epsilon has yet been identified and confirmed to restore
-  usable retrieval quality; see `EXPERIMENTS.md` "Recommended embedding-DP
-  epsilon sweep".
+  incorrectly-ranked retrieved context. Epsilon is runtime-configurable
+  (`HP_RAG_EMBEDDING_DP_EPSILON`, `HP_RAG_OUTPUT_DP_EPSILON`). A 2026-09-01
+  epsilon sweep (1/5/20/50/100/250) confirmed recall rises with epsilon but
+  not monotonically, and even epsilon=250 -- too large to defend as
+  differentially private -- only reached recall@5=0.633, well short of
+  E1's 1.0. A follow-up TEST-ONLY diagnostic
+  (`scripts/diagnostics/dp_normalization_diagnostic.py`) confirmed by direct
+  measurement that neither double perturbation, nor a missing FAISS
+  normalization step (see below), nor a separate sensitivity/clipping-bound
+  bug explains the residual collapse: the root cause is that the L1-clip
+  vector-Laplace mechanism is a poor fit for this project's L2-normalized,
+  768-dimension embedding geometry. No epsilon identified so far restores
+  full retrieval quality at a defensible privacy level; this is documented
+  as a measured privacy/utility limitation rather than resolved. An
+  L2-bounded (Gaussian/analytic Gaussian) mechanism is identified as the
+  most promising concrete future-work direction (see `RESEARCH_NOTES.md`)
+  but has not been implemented. See `EXPERIMENTS.md` "Embedding-DP epsilon
+  sweep" and "DP recall-collapse diagnostic".
+- `FaissProtectedVectorIndex` (`hp_rag/retrieval/vector_index/faiss_index.py`)
+  builds a raw `faiss.IndexFlatIP` and does not L2-normalize document
+  vectors at insert or the query vector at search, unlike the E0/E1 baseline
+  path in `experiments/hp_rag/workload.py`, which explicitly normalizes
+  both. This is a real, confirmed asymmetry (2026-09-01 diagnostic above),
+  but empirically does not affect current measured recall, because L1
+  clipping already forces every protected vector to nearly the same L1 norm
+  in this pipeline, making raw inner product and cosine ranking nearly
+  identical here. It remains an open correctness/robustness gap: a future
+  embedding model or a different clipping configuration could make this
+  matter, and any fix would need to normalize inside
+  `OpenDPEmbeddingPrivacyProvider.protect_embedding()` before attestation
+  (`ProtectedEmbeddingAttestor` signs over the exact protected vector
+  values), not downstream in the index or workload adapter. Not fixed as
+  part of this diagnostic; tracked here rather than silently patched.
 - Phase 21's per-item IAM token re-issuance (2026-09-01 fix) only addresses
   the stagewise experiment adapter's own token lifecycle; it is not a general
   statement about production IAM token TTL behavior under load, which has not

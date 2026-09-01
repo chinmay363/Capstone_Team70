@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-09-01 — Embedding-DP epsilon sweep and recall-collapse diagnostic
+
+- Ran the embedding-DP epsilon sweep (1/5/20/50/100/250) on Enron E2
+  (`results/stagewise/eps-sweep/`); recall rises with epsilon but not
+  monotonically and remains well below E1's 1.0 even at epsilon=250
+  (recall@5=0.633), an epsilon too large to defend as differentially
+  private.
+- Added `scripts/diagnostics/dp_normalization_diagnostic.py` (new,
+  TEST-ONLY, retrieval-only): empirically tests whether the E2 recall
+  collapse is an implementation defect (double perturbation, missing
+  `FaissProtectedVectorIndex` L2 normalization, or a separate
+  sensitivity/clipping-bound bug) versus a genuine DP-mechanism/embedding-
+  geometry tradeoff, using the project's real ingestion, Ollama embedding,
+  OpenDP, and FAISS classes against the real Enron N=30 manifest.
+- Result: double perturbation and the missing-normalization hypothesis were
+  both empirically ruled out as the cause (a TEST-ONLY zero-noise ablation
+  through the real unnormalized FAISS index reached recall@5=1.000).
+  Confirmed root cause: the L1-clip vector-Laplace mechanism is a poor fit
+  for this project's L2-normalized, 768-dimension embedding geometry. The
+  non-monotonic sweep pattern was confirmed as per-run Laplace sampling
+  variance at N=30 (the dip moved to a different epsilon on an independent
+  rerun), not a systematic defect.
+- Decision (AD-014): document this as a measured privacy/utility research
+  limitation; the existing DP mechanism was left unchanged. The missing
+  `FaissProtectedVectorIndex` normalization step remains a real, separately
+  tracked correctness gap, not fixed as part of this investigation.
+- No production `hp_rag`/`experiments` code was changed. Updated
+  `IMPLEMENTATION_STATUS.md`, `EXPERIMENTS.md`, `PRIVACY.md`,
+  `LIMITATIONS.md`, `ARCHITECTURAL_DECISIONS.md` (AD-014), and
+  `RESEARCH_NOTES.md`.
+
 ## 2026-09-01 — Stagewise Phase 21 bug fixes and real N=30 Enron measurement
 
 - Fixed Ollama embedding truncation (`"truncate": false` -> `true`) in both

@@ -120,3 +120,63 @@ point. These are distinct from the existing production
 `HP_RAG_DP_OUTPUT_EPSILON`/`HP_RAG_DP_OUTPUT_BUDGET_EPSILON` variables that
 configure `ProtectedRuntimeFactory`'s generation path -- see DEVELOPMENT.md.
 See `PRIVACY.md` for the full derivation.
+
+
+## AD-014 — Embedding-DP mechanism retained; recall collapse documented as a measured research limitation
+
+Context: the 2026-09-01 embedding-DP epsilon sweep (see AD-013,
+`EXPERIMENTS.md`) showed recall improving with epsilon but not fully
+recovering even at epsilon=250. An external review raised the possibility
+that this was an implementation defect (double perturbation, a missing
+`FaissProtectedVectorIndex` L2-normalization step, or a separate
+sensitivity/clipping-bound bug) rather than a genuine mechanism/utility
+tradeoff. A TEST-ONLY retrieval diagnostic
+(`scripts/diagnostics/dp_normalization_diagnostic.py`) tested each
+hypothesis directly against the real Enron N=30 manifest and the project's
+real DP/FAISS classes.
+
+Original alternatives considered: (1) treat the collapse as an
+implementation defect and patch `FaissProtectedVectorIndex` and/or the DP
+provider; (2) replace the L1-clip vector-Laplace mechanism with an
+L2-bounded (Gaussian/analytic Gaussian) mechanism, which is more
+dimension-efficient for this project's L2-normalized embeddings; (3)
+document the measured behavior as-is and leave the mechanism unchanged.
+
+Decision: (3). The diagnostic empirically ruled out double perturbation and
+the missing-normalization hypothesis as causes of the recall collapse (a
+zero-noise ablation through the real unnormalized index reached
+recall@5=1.000, and normalized vs. unnormalized search were
+statistically indistinguishable at every swept epsilon, because L1
+clipping already forces near-uniform vector magnitudes in this pipeline).
+The confirmed root cause -- the L1-clip vector-Laplace mechanism's poor fit
+for this project's 768-dimension, L2-normalized embedding geometry -- is a
+mechanism/calibration property, not a bug, so the existing
+`OpenDPEmbeddingPrivacyProvider` mechanism was left unchanged. The missing
+`FaissProtectedVectorIndex` normalization step remains a real, separately
+tracked correctness gap (`LIMITATIONS.md`) independent of this decision.
+
+Reason: no evidence of an implementation defect survived direct empirical
+testing; changing the DP mechanism (option 2) is a substantive
+privacy-relevant redesign that the project's own rules ("do not silently
+change architectural boundaries", "DP mechanism is a replaceable component")
+require to be a deliberate, separately scoped decision with its own tests
+and documented tradeoffs, not a reactive patch applied mid-diagnosis.
+
+Security implications: none -- no production code path was changed.
+
+Privacy implications: none changed. The measured epsilon/recall curve is
+now honestly documented as a real privacy/utility limitation of the current
+mechanism rather than an assumed or hidden one.
+
+Research implications: this is itself a legitimate measured result for the
+paper (the master spec's Ablation Experiments / Research Metrics sections
+ask for exactly this kind of trade-off characterization). An L2-bounded
+(Gaussian) mechanism is identified as the most promising concrete next step
+if better utility at a defensible epsilon is later required, and is
+recorded as future work rather than committed to.
+
+Implementation status: documented (`PRIVACY.md`, `LIMITATIONS.md`,
+`EXPERIMENTS.md`, `RESEARCH_NOTES.md`); no code changed. This decision is
+reversible -- if a future session implements and validates an alternative
+mechanism, that would be recorded as a new architectural decision, not a
+silent replacement of this one.
