@@ -205,3 +205,31 @@ metadata at startup, so no rebuild is needed. The filter can be switched off
 with `HP_RAG_RETRIEVAL_PRE_SEARCH_POLICY_ENABLED=false`, for example to compare
 evaluation runs.
 
+### DP calibration (sweep results and settings)
+
+`scripts/diagnostics/dp_calibration_sweep.py` measures end-to-end recall@5 of
+the candidate pipeline on Enron (30 questions, 330 chunks, 3 noise draws):
+
+- Exact full scan (upper bound) 1.000; BM25 + exact encrypted re-rank 0.933;
+  random 0.015.
+- FAISS on DP vectors alone stays at chance (0.00-0.04) for every epsilon up
+  to 50, with either sensitivity. With up to 50 candidates it reaches only
+  0.12-0.19, about what random coverage of 50/330 chunks gives.
+- The full pipeline (FAISS + BM25 + exact encrypted re-rank) holds at
+  0.93-0.97 regardless of epsilon or sensitivity.
+
+Settings adopted from this:
+
+- **Sensitivity = 2 x L1 clip** by default (replace-one bound: two clipped
+  vectors can differ by up to 2C). Startup refuses a smaller value. Earlier
+  runs used sensitivity = clip, so their effective epsilon was 2x the stated
+  value; results reported before this change should be read that way.
+- **Epsilon = 1** for stored embeddings and the query. Accuracy does not depend
+  on epsilon in the tested range, so the strongest setting is used.
+- **dense_k = 25** (`HP_RAG_RETRIEVAL_DENSE_K`).
+- **Encrypted full scan** (`HP_RAG_HE_FULL_SCAN_MAX_CHUNKS`, default 0 = off):
+  when at most that many chunks are eligible for the user, every one is scored
+  under CKKS, so ranking no longer depends on FAISS or keyword overlap. This
+  costs about 27 ms of CKKS work per chunk with the current parameters
+  (measured on 768-d vectors), about 9 s per query at 330 chunks.
+

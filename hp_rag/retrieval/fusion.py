@@ -15,6 +15,9 @@ class HybridRetrievalConfig:
     bm25_enabled: bool = True
     metadata_filtering_enabled: bool = True
     pre_search_policy_enabled: bool = True
+    # Score every eligible chunk under CKKS when at most this many are
+    # eligible (0 = off): exact encrypted ranking without relying on FAISS.
+    he_full_scan_max_chunks: int = 0
     dense_k: int = 20
     lexical_k: int = 20
     fused_k: int = 20
@@ -26,6 +29,8 @@ class HybridRetrievalConfig:
     def __post_init__(self) -> None:
         if not self.dense_enabled and not self.bm25_enabled:
             raise ConfigurationError("At least one retrieval branch must be enabled.")
+        if self.he_full_scan_max_chunks < 0:
+            raise ConfigurationError("The encrypted full-scan limit cannot be negative.")
         if min(self.dense_k, self.lexical_k, self.fused_k, self.rrf_rank_constant) <= 0:
             raise ConfigurationError("Hybrid retrieval candidate counts must be positive.")
         if self.fusion_strategy != "reciprocal_rank_fusion":

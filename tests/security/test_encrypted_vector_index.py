@@ -226,3 +226,41 @@ def test_schema_1_manifest_is_read_as_legacy_dp_mirror(tmp_path: Path) -> None:
     reopened = CKKSEncryptedVectorIndex(provider.scorer, directory)
 
     assert reopened.vector_id_for("a") == "vector:a" and reopened.legacy_count() == 1
+
+
+def test_encrypted_full_scan_finds_chunks_the_noisy_faiss_search_missed(tmp_path: Path) -> None:
+    from hp_rag.retrieval.vector_index.encrypted_index import EXACT
+
+    attestor = ProtectedEmbeddingAttestor(b"d" * 32)
+    faiss_index = FaissProtectedVectorIndex(DIMENSION, attestor)
+    noisy = {"near": (0.0, 0.0, 0.0, 1.0), "mid": (0.0, 0.0, 1.0, 0.0), "far": (1.0, 0.0, 0.0, 0.0)}
+    exact = {"near": (0.95, 0.05, 0.0, 0.0), "mid": (0.6, 0.4, 0.0, 0.0), "far": (0.0, 0.1, 0.9, 0.0)}
+    provider = TenSEALCKKSProvider(DIMENSION)
+    encrypted = CKKSEncryptedVectorIndex(provider.scorer)
+    for name in noisy:
+        faiss_index.insert(_chunk(name), _embedding(attestor, _chunk(name), noisy[name]))
+        encrypted.insert(name, faiss_index.metadata_for(name).vector_id, exact[name], source=EXACT)
+
+    def retrieval(limit: int) -> SecureRetrievalService:
+        return SecureRetrievalService(
+            QueryProtectionService(b"q" * 32), faiss_index, provider,
+            configuration=HybridRetrievalConfig(bm25_enabled=False, dense_k=1, fused_k=1, he_full_scan_max_chunks=limit),
+            encrypted_index=encrypted,
+        )
+
+    # dense_k=1: the noisy FAISS search proposes only "far" ...
+    assert [item.chunk_id for item in retrieval(0).retrieve(_request(), (1.0, 0.0, 0.0, 0.0)).refined_candidates] == ["far"]
+    # ... the encrypted full scan scores every eligible chunk and finds "near".
+    assert retrieval(10).retrieve(_request(), (1.0, 0.0, 0.0, 0.0)).refined_candidates[0].chunk_id == "near"
+    # Above the limit the scan is skipped instead of slowing every query.
+    assert [item.chunk_id for item in retrieval(2).retrieve(_request(), (1.0, 0.0, 0.0, 0.0)).refined_candidates] == ["far"]
+
+
+def test_settings_refuse_an_understated_dp_sensitivity() -> None:
+    from hp_rag.config import Settings
+
+    settings = Settings.from_environment({"HP_RAG_DATASET": "enron"})
+    assert settings.dp_embedding_sensitivity == 2 * settings.dp_embedding_clipping_bound
+    assert settings.retrieval_dense_k == 25 and settings.he_full_scan_max_chunks == 0
+    with pytest.raises(ConfigurationError, match="at least 2 x"):
+        Settings.from_environment({"HP_RAG_DATASET": "enron", "HP_RAG_DP_EMBEDDING_SENSITIVITY": "1"})

@@ -78,7 +78,8 @@ class SecureRetrievalService:
             ann_candidates = self._dense_candidates(protected_query, search_vector, scope, access_filter)
             lexical_candidates = self._lexical_candidates(request.query, scope, access_filter)
             fused = self._fusion.fuse(ann_candidates, lexical_candidates, self._configuration)
-            refined = self._refine_fused(search_vector, fused, lexical_candidates, request.top_k, protected_query.encrypted_query)
+            pool = fused + self._full_scan_pool(fused, search_vector, scope, request, protected_query.encrypted_query)
+            refined = self._refine_fused(search_vector, pool, lexical_candidates, request.top_k, protected_query.encrypted_query)
         except Exception as exc:
             self._record("HE_RETRIEVAL", "failure", request, error_type=type(exc).__name__, latency_ms=int((perf_counter() - started) * 1000))
             raise
@@ -97,6 +98,25 @@ class SecureRetrievalService:
             tuple(lexical_candidates), tuple(fused),
             0 if access_filter is None else access_filter.excluded,
         )
+
+    def _full_scan_pool(self, fused, search_vector, scope, request: RetrievalRequest, encrypted_query: bytes | None) -> tuple[CandidateChunk, ...]:
+        """Every eligible chunk FAISS did not already propose, if the corpus is
+        small enough for an encrypted full scan (HE_FULL_SCAN_MAX_CHUNKS)."""
+        limit = self._configuration.he_full_scan_max_chunks
+        if limit <= 0 or encrypted_query is None or self._encrypted_index is None:
+            return ()
+        scan_filter = (
+            PreSearchAccessFilter(request.user, request.dataset, request.purpose)
+            if self._configuration.pre_search_policy_enabled else None
+        )
+        if scan_filter is None:
+            eligible = tuple(self._vector_index.search(tuple(search_vector), limit + 1, scope))
+        else:
+            eligible = tuple(self._vector_index.search(tuple(search_vector), limit + 1, scope, access_filter=scan_filter))
+        if len(eligible) > limit:
+            return ()  # too many to score under encryption; keep the candidate pool
+        proposed = {candidate.chunk_id for candidate in fused}
+        return tuple(candidate for candidate in eligible if candidate.chunk_id not in proposed)
 
     def _dense_candidates(
         self,

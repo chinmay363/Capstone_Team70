@@ -186,6 +186,7 @@ class ProtectedRuntimeFactory:
                 bm25_enabled=settings.retrieval_bm25_enabled,
                 metadata_filtering_enabled=settings.retrieval_metadata_filtering_enabled,
                 pre_search_policy_enabled=settings.retrieval_pre_search_policy_enabled,
+                he_full_scan_max_chunks=settings.he_full_scan_max_chunks,
                 dense_k=settings.retrieval_dense_k,
                 lexical_k=settings.retrieval_lexical_k,
                 fused_k=settings.retrieval_fused_k,

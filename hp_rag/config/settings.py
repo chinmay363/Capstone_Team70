@@ -130,6 +130,7 @@ class Settings:
     dp_query_vector_enabled: bool = True
     retrieval_pre_search_policy_enabled: bool = True
     dp_he_epsilon: float | None = None
+    he_full_scan_max_chunks: int = 0
 
     @property
     def dataset_root(self) -> Path:
@@ -188,7 +189,9 @@ class Settings:
                 "HP_RAG_DP_EMBEDDING_CLIPPING_BOUND", source.get("HP_RAG_DP_EMBEDDING_CLIPPING_BOUND", "1.0")
             ),
             dp_embedding_sensitivity=_read_positive_float(
-                "HP_RAG_DP_EMBEDDING_SENSITIVITY", source.get("HP_RAG_DP_EMBEDDING_SENSITIVITY", "1.0")
+                "HP_RAG_DP_EMBEDDING_SENSITIVITY",
+                # Default: replace-one L1 sensitivity, 2 x the L1 clipping bound.
+                source.get("HP_RAG_DP_EMBEDDING_SENSITIVITY", str(2 * float(source.get("HP_RAG_DP_EMBEDDING_CLIPPING_BOUND", "1.0") or "1.0"))),
             ),
             dp_embedding_budget_epsilon=_read_positive_float(
                 "HP_RAG_DP_EMBEDDING_BUDGET_EPSILON", source.get("HP_RAG_DP_EMBEDDING_BUDGET_EPSILON", "10.0")
@@ -224,6 +227,7 @@ class Settings:
             iam_token_signing_key_reference=source.get("HP_RAG_IAM_TOKEN_SIGNING_KEY_REFERENCE"),
             application_port=port,
             ablation_variant=source.get("HP_RAG_ABLATION_VARIANT") or None,
+            he_full_scan_max_chunks=int(source.get("HP_RAG_HE_FULL_SCAN_MAX_CHUNKS", "0") or "0"),
             dp_he_epsilon=_read_optional_he_epsilon(source.get("HP_RAG_DP_HE_EPSILON", "off")),
             retrieval_pre_search_policy_enabled=_read_bool("HP_RAG_RETRIEVAL_PRE_SEARCH_POLICY_ENABLED", source.get("HP_RAG_RETRIEVAL_PRE_SEARCH_POLICY_ENABLED", "true")),
             dp_query_vector_enabled=_read_bool("HP_RAG_DP_QUERY_VECTOR_ENABLED", source.get("HP_RAG_DP_QUERY_VECTOR_ENABLED", "true")),
@@ -231,7 +235,7 @@ class Settings:
             retrieval_bm25_enabled=_read_bool("HP_RAG_RETRIEVAL_BM25_ENABLED", source.get("HP_RAG_RETRIEVAL_BM25_ENABLED", "true")),
             retrieval_metadata_filtering_enabled=_read_bool("HP_RAG_RETRIEVAL_METADATA_FILTERING_ENABLED", source.get("HP_RAG_RETRIEVAL_METADATA_FILTERING_ENABLED", "true")),
             retrieval_fusion_strategy=source.get("HP_RAG_RETRIEVAL_FUSION_STRATEGY", "reciprocal_rank_fusion").strip(),
-            retrieval_dense_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_DENSE_K", source.get("HP_RAG_RETRIEVAL_DENSE_K", "20")) or 20,
+            retrieval_dense_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_DENSE_K", source.get("HP_RAG_RETRIEVAL_DENSE_K", "25")) or 25,
             retrieval_lexical_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_LEXICAL_K", source.get("HP_RAG_RETRIEVAL_LEXICAL_K", "20")) or 20,
             retrieval_fused_k=_read_optional_positive_int("HP_RAG_RETRIEVAL_FUSED_K", source.get("HP_RAG_RETRIEVAL_FUSED_K", "20")) or 20,
             retrieval_dense_weight=_read_positive_float("HP_RAG_RETRIEVAL_DENSE_WEIGHT", source.get("HP_RAG_RETRIEVAL_DENSE_WEIGHT", "1.0")),
@@ -248,6 +252,13 @@ class Settings:
         )
         if not settings.dataset_name:
             raise ConfigurationError("HP_RAG_DATASET must not be empty.")
+        if settings.dp_embedding_sensitivity < 2 * settings.dp_embedding_clipping_bound:
+            # Two L1-clipped vectors can differ by up to 2 x clip, so a smaller
+            # sensitivity would understate the real epsilon by that factor.
+            raise ConfigurationError(
+                "HP_RAG_DP_EMBEDDING_SENSITIVITY must be at least 2 x HP_RAG_DP_EMBEDDING_CLIPPING_BOUND "
+                "(replace-one L1 sensitivity); leave it unset to use that default."
+            )
         if settings.financebench_source_mode not in {"evidence", "pdf", "auto"}:
             raise ConfigurationError("HP_RAG_FINANCEBENCH_SOURCE_MODE must be evidence, pdf, or auto.")
         return settings
