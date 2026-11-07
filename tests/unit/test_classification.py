@@ -71,3 +71,28 @@ def test_chunks_can_receive_different_classification() -> None:
 
     assert low.sensitivity.level is SensitivityLevel.LOW
     assert high.sensitivity.level is SensitivityLevel.HIGH
+
+
+def test_name_heuristic_skips_capitalised_non_name_phrases() -> None:
+    detector = EntityPIIDetector()
+    for phrase in ("Project Zebra is due.", "The Court Case closed.", "The Merger Agreement", "Board Meeting on Monday"):
+        assert detector.detect(phrase) == ()
+
+
+def test_name_heuristic_scores_name_evidence() -> None:
+    detector = EntityPIIDetector()
+
+    def spans(text):
+        return {text[f.start:f.end]: f.confidence for f in detector.detect(text)}
+
+    strong = spans("Dr. Patel met Mary O'Brien, John A. Smith and Kenneth Lay's team.")
+    assert strong == {"Dr. Patel": 0.75, "Mary O'Brien": 0.75, "John A. Smith": 0.75, "Kenneth Lay": 0.75}
+    assert spans("Contact Jeff Skilling today") == {"Jeff Skilling": 0.75}
+    assert spans("Dear Vince, thanks") == {"Vince": 0.75}
+    # Capitalised pair with no name evidence: possible, below the output redaction threshold.
+    assert spans("Acme Widgets shipped.") == {"Acme Widgets": 0.4}
+
+
+def test_unknown_capitalised_pair_is_still_a_possible_indicator() -> None:
+    result = classify("Acme Widgets shipped the order.")
+    assert result.pii_status is PIIStatus.POSSIBLE

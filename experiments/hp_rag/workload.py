@@ -273,7 +273,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             # (e.g. 1, 5, 20, 50, 100) to produce a real privacy/utility curve instead
             # of a single collapsed data point.
             embedding_epsilon = float(os.environ.get("HP_RAG_EMBEDDING_DP_EPSILON", "1.0"))
-            configuration = EmbeddingPrivacyConfiguration(embedding_epsilon, 0.0, 1.0, 1.0)
+            configuration = EmbeddingPrivacyConfiguration(embedding_epsilon, 0.0, 1.0, 2.0)  # replace-one L1 sensitivity = 2 x clip
             # The embedding privacy budget must cover every chunk this run protects, not a
             # fixed constant: one protect() call consumes configuration.epsilon per
             # chunk, so a run with more chunks than the old hardcoded 10.0 total exhausted
@@ -282,7 +282,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             # parameter while making the budget scale with the actual workload size.
             embedding_budget_total = len(chunks) * configuration.epsilon
             privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", embedding_budget_total, delta_limit=0.0),))
-            privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
+            privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(embedded.embeddings[0].metadata.dimension, privacy._attestor)  # trusted attestor belongs to the same privacy boundary
             for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
                 if telemetry is not None:

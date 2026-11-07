@@ -171,7 +171,8 @@ class ProtectedCorpusBootstrapper:
             summary = ", ".join(f"{source}={count}" for source, count in sorted(counts.items()))
             print(
                 f"Note: encrypted vector index holds mixed vector kinds ({summary}). Run start-backend.ps1 -Rebuild "
-                "and re-upload admin documents so every entry uses the configured HE-track DP.",
+                "and re-upload admin documents so every entry matches the current HE-track setting "
+                "('dp' entries are pre-upgrade copies of FAISS vectors).",
                 file=sys.stderr,
             )
         return written

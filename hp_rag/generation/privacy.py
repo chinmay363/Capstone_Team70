@@ -38,9 +38,15 @@ class OutputSanitizer:
         re.IGNORECASE,
     )
 
+    # Findings below this confidence (e.g. capitalised pairs with no name
+    # evidence, such as "Project Zebra") are left in the response.
+    REDACTION_THRESHOLD = 0.5
+
     def __init__(self, max_response_characters: int) -> None:
         self._max_response_characters = max_response_characters
-        self._pii = PIIDetectionAggregator((RegexPIIDetector(), EntityPIIDetector()), detected_threshold=0.5)
+        self._pii = PIIDetectionAggregator(
+            (RegexPIIDetector(), EntityPIIDetector()), detected_threshold=self.REDACTION_THRESHOLD
+        )
 
     def review(self, response: str) -> OutputReview:
         if not response.strip() or len(response) > self._max_response_characters:
@@ -50,6 +56,8 @@ class OutputSanitizer:
         sanitized = self._source_label.sub("[authorized source]", response)
         _, findings = self._pii.detect(sanitized, "")
         for finding in reversed(findings):
+            if finding.confidence < self.REDACTION_THRESHOLD:
+                continue
             if finding.start is None or finding.end is None:
                 return OutputReview("block")
             sanitized = (

@@ -189,3 +189,20 @@ def test_output_gate_marks_withheld_answers_distinctly(monkeypatch) -> None:
     protected, _ = OpenDPOutputPrivacyProvider().protect_output(result(), PrivacyBudget("operation", "output", 1.0, delta_limit=0.0))
     assert protected.release_outcome == "withheld_by_privacy_gate"
     assert protected.citations == () and protected.response == "I don't know."
+
+
+def test_output_sanitizer_redacts_people_but_not_capitalised_phrases() -> None:
+    from hp_rag.generation.privacy import OutputSanitizer
+
+    sanitizer = OutputSanitizer(max_response_characters=4000)
+    text = (
+        "Project Zebra moved to The Merger review after the Court Case in New York. "
+        "Dr. Patel, Mary O'Brien and John A. Smith approved it on Monday."
+    )
+    review = sanitizer.review(text)
+    sanitized = review.sanitized_response or text
+    for kept in ("Project Zebra", "The Merger", "Court Case", "New York", "Monday"):
+        assert kept in sanitized
+    for removed in ("Patel", "O'Brien", "John A. Smith"):
+        assert removed not in sanitized
+    assert sanitized.count("[REDACTED:person]") == 3

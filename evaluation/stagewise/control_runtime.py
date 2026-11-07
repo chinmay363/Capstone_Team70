@@ -243,7 +243,7 @@ def _run_control(
         used.update({name: True for name in ("abe", "encrypted_storage", "kma", "iam", "pip_pdp_pep", "authorization_before_decryption")})
         protected_index = None; candidate_retrieval: Any = raw
         if stage in {Stage.E2, Stage.E3, Stage.E4, Stage.E5}:
-            privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 1.0), PrivacyBudgetManager((PrivacyBudget(f"embedding:{corpus.dataset}", "embedding", 1000.0),), observability), AdaptiveEmbeddingPrivacyConfiguration({level: EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 1.0) for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
+            privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), PrivacyBudgetManager((PrivacyBudget(f"embedding:{corpus.dataset}", "embedding", 1000.0),), observability), AdaptiveEmbeddingPrivacyConfiguration({level: EmbeddingPrivacyConfiguration(1.0, 0.0, 1.0, 2.0) for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(values.shape[1], privacy._attestor)
             for chunk, embedding in zip(chunks, embedded.embeddings, strict=True):
                 protected_index.insert(chunk, timed("dp_transformation", lambda chunk=chunk, embedding=embedding: privacy.protect(embedding, chunk.classification.privacy_level)))
