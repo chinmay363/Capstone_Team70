@@ -126,6 +126,7 @@ class ProtectedCorpusBootstrapper:
             self._validate_compatible(existing, expected)
             self._validate_runtime_state(existing, runtime)
             self._synchronize_encrypted_index(runtime)
+            self._backfill_access_attributes(runtime)
             self._rehydrate_lexical_index(adapter.dataset_name, runtime, credential)
             return existing
         if existing is None and not rebuild and self._has_existing_dataset_state(adapter.dataset_name, runtime):
@@ -144,6 +145,7 @@ class ProtectedCorpusBootstrapper:
         if chunk_ids != index_ids:
             raise ExternalServiceError("Protected FAISS persistence does not match encrypted corpus metadata.")
         self._synchronize_encrypted_index(runtime)
+        self._backfill_access_attributes(runtime)
         manifest = replace(expected, chunk_count=len(chunk_ids), chunk_ids_sha256=self._ids_hash(chunk_ids), prepared_at_utc=datetime.now(timezone.utc).isoformat())
         manifest.write(self._manifest_path)
         self._rehydrate_lexical_index(adapter.dataset_name, runtime, credential)
@@ -163,15 +165,33 @@ class ProtectedCorpusBootstrapper:
         written = synchronize_encrypted_index(runtime.index, encrypted_index)
         if tuple(sorted(encrypted_index.indexed_chunk_ids())) != tuple(sorted(runtime.index.indexed_chunk_ids())):
             raise ExternalServiceError("Encrypted vector index does not match the protected FAISS index.")
-        legacy = encrypted_index.legacy_count() if hasattr(encrypted_index, "legacy_count") else 0
-        if legacy:
+        counts = encrypted_index.source_counts() if hasattr(encrypted_index, "source_counts") else {}
+        if len(counts) > 1 or "dp" in counts:
             import sys
+            summary = ", ".join(f"{source}={count}" for source, count in sorted(counts.items()))
             print(
-                f"Note: {legacy} encrypted vectors still mirror DP vectors; encrypted scoring for them uses the "
-                "DP query. Run start-backend.ps1 -Rebuild once to store exact encrypted vectors.",
+                f"Note: encrypted vector index holds mixed vector kinds ({summary}). Run start-backend.ps1 -Rebuild "
+                "and re-upload admin documents so every entry uses the configured HE-track DP.",
                 file=sys.stderr,
             )
         return written
+
+    @staticmethod
+    def _backfill_access_attributes(runtime: Any) -> int:
+        """Give FAISS entries written before the pre-search policy check
+        their access attributes, from the non-content storage metadata."""
+        index = runtime.index
+        if not hasattr(index, "missing_access_chunk_ids"):
+            return 0
+        missing = set(index.missing_access_chunk_ids())
+        if not missing:
+            return 0
+        from hp_rag.retrieval.access_filter import AccessAttributes
+        updates = {
+            item.chunk_id: AccessAttributes.from_resource(item)
+            for item in runtime.storage.list_metadata() if item.chunk_id in missing
+        }
+        return index.set_access(updates)
 
     @staticmethod
     def _rehydrate_lexical_index(dataset: str, runtime: Any, credential: str) -> int:

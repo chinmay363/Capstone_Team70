@@ -5,9 +5,9 @@ from __future__ import annotations
 import math
 import json
 import os
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 import faiss
 import numpy as np
@@ -15,6 +15,7 @@ import numpy as np
 from hp_rag.core.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
 from hp_rag.core.exceptions import ConfigurationError
 from hp_rag.core.protocols import VectorIndexProvider
+from hp_rag.retrieval.access_filter import AccessAttributes
 from hp_rag.privacy.protected_embedding import ProtectedEmbedding, ProtectedEmbeddingAttestor
 
 
@@ -31,6 +32,8 @@ class IndexedVectorMetadata:
     dimension: int
     privacy_operation_id: str
     descriptive_metadata: Mapping[str, str] = field(default_factory=dict)
+    # Access requirements for the policy check before search (None: unknown).
+    access: AccessAttributes | None = None
 
 
 class FaissProtectedVectorIndex(VectorIndexProvider):
@@ -66,6 +69,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
             embedding.metadata.vector_id, chunk.dataset, chunk.document_id, chunk.chunk_id,
             chunk.version, embedding.metadata.embedding_model, self._dimension,
             embedding.metadata.privacy_operation_id, dict(chunk.descriptive_metadata),
+            AccessAttributes.from_resource(chunk),
         )
         self._records[chunk.chunk_id] = (metadata, embedding.values)
         self._rebuild()
@@ -91,13 +95,28 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         query_vector: Sequence[float],
         top_k: int,
         scope: RetrievalScope | None = None,
+        access_filter: Callable[[str, AccessAttributes | None], bool] | None = None,
     ) -> Sequence[CandidateChunk]:
         if top_k <= 0:
             raise ConfigurationError("FAISS top_k must be positive.")
         self._validate_vector(tuple(query_vector))
         if not self._row_chunk_ids:
             return ()
-        scores, rows = self._index.search(np.asarray([query_vector], dtype="float32"), len(self._row_chunk_ids))
+        query = np.asarray([query_vector], dtype="float32")
+        if access_filter is None:
+            scores, rows = self._index.search(query, len(self._row_chunk_ids))
+        else:
+            # Policy check before search: only rows the user could be granted
+            # are handed to FAISS, so ineligible chunks are never ranked.
+            eligible = [
+                row for row, chunk_id in enumerate(self._row_chunk_ids)
+                if access_filter(self._records[chunk_id][0].dataset, self._records[chunk_id][0].access)
+            ]
+            if not eligible:
+                return ()
+            parameters = faiss.SearchParameters()
+            parameters.sel = faiss.IDSelectorBatch(np.asarray(eligible, dtype="int64"))
+            scores, rows = self._index.search(query, len(eligible), params=parameters)
         candidates: list[CandidateChunk] = []
         for rank, (score, row) in enumerate(zip(scores[0], rows[0], strict=True), start=1):
             if row < 0:
@@ -114,6 +133,21 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
     def metadata_for(self, chunk_id: str) -> IndexedVectorMetadata | None:
         record = self._records.get(chunk_id)
         return None if record is None else record[0]
+
+    def missing_access_chunk_ids(self) -> tuple[str, ...]:
+        return tuple(chunk_id for chunk_id, (metadata, _) in self._records.items() if metadata.access is None)
+
+    def set_access(self, updates: Mapping[str, AccessAttributes]) -> int:
+        """Backfill access attributes for entries written before they existed."""
+        changed = 0
+        for chunk_id, access in updates.items():
+            record = self._records.get(chunk_id)
+            if record is not None and record[0].access != access:
+                self._records[chunk_id] = (replace(record[0], access=access), record[1])
+                changed += 1
+        if changed:
+            self._persist()
+        return changed
 
     def indexed_chunk_ids(self) -> tuple[str, ...]:
         """Return non-content identities for persistent-state integrity checks."""
@@ -162,6 +196,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
                     str(item["vector_id"]), str(item["dataset"]), str(item["document_id"]), chunk_id,
                     int(item["version"]), str(item["embedding_model"]), int(item["dimension"]), str(item["privacy_operation_id"]),
                     self._string_mapping(item.get("descriptive_metadata", {})),
+                    AccessAttributes.from_json(item["access"]) if isinstance(item.get("access"), dict) else None,
                 )
                 values = tuple(float(value) for value in item["values"])
                 if metadata.dimension != self._dimension:
@@ -182,6 +217,7 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
                 "version": metadata.version, "embedding_model": metadata.embedding_model,
                 "dimension": metadata.dimension, "privacy_operation_id": metadata.privacy_operation_id,
                 "descriptive_metadata": dict(metadata.descriptive_metadata),
+                "access": None if metadata.access is None else metadata.access.to_json(),
                 "values": list(values),
             }
             for chunk_id, (metadata, values) in self._records.items()

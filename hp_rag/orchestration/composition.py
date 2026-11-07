@@ -18,7 +18,7 @@ from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
 from hp_rag.ingestion import DocumentIngestionService
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
 from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, PolicyRepository, RuleBasedPolicyEngine
-from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OpenDPQueryVectorPrivacy, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
+from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OpenDPHETrackPrivacy, OpenDPQueryVectorPrivacy, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
 from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
 from hp_rag.reranking import AuthorizationSafeReranker, RerankingConfiguration, SentenceTransformersCrossEncoderReranker
@@ -185,6 +185,7 @@ class ProtectedRuntimeFactory:
                 dense_enabled=settings.retrieval_dense_enabled,
                 bm25_enabled=settings.retrieval_bm25_enabled,
                 metadata_filtering_enabled=settings.retrieval_metadata_filtering_enabled,
+                pre_search_policy_enabled=settings.retrieval_pre_search_policy_enabled,
                 dense_k=settings.retrieval_dense_k,
                 lexical_k=settings.retrieval_lexical_k,
                 fused_k=settings.retrieval_fused_k,
@@ -253,6 +254,9 @@ class ProtectedRuntimeFactory:
             secrets.audit_pseudonymization_key,
             lexical_index=lexical_index,
             encrypted_index=encrypted_index,
+            he_track_privacy=OpenDPHETrackPrivacy(
+                settings.dp_he_epsilon, settings.dp_embedding_clipping_bound, settings.dp_embedding_sensitivity,
+            ) if settings.dp_he_epsilon is not None else None,
         )
         return ProtectedRuntime(iam, policies, pep, storage, embeddings, privacy, index, lexical_index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability, encrypted_index)
 

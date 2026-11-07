@@ -1,4 +1,4 @@
-"""Local differential privacy for the transient query embedding."""
+"""OpenDP vector Laplace for the query embedding and the HE-track vectors."""
 
 from __future__ import annotations
 
@@ -36,6 +36,9 @@ class OpenDPQueryVectorPrivacy:
         return self._epsilon
 
     def privatize(self, request_id: str, values: Sequence[float]) -> tuple[tuple[float, ...], PrivacyOperation]:
+        return self.release(f"dp:query:{request_id}", values)
+
+    def release(self, operation_id: str, values: Sequence[float]) -> tuple[tuple[float, ...], PrivacyOperation]:
         clipped = self._clip_l1(tuple(float(value) for value in values))
         try:
             measurement = dp.m.make_laplace(
@@ -49,7 +52,7 @@ class OpenDPQueryVectorPrivacy:
             raise ExternalServiceError("OpenDP failed to protect the query embedding.") from exc
         if not math.isclose(measured, self._epsilon, rel_tol=1e-9, abs_tol=1e-12):
             raise ExternalServiceError("OpenDP query privacy accounting did not match the configured epsilon.")
-        return noised, PrivacyOperation(f"dp:query:{request_id}", self.mechanism, self._epsilon, 0.0)
+        return noised, PrivacyOperation(operation_id, self.mechanism, self._epsilon, 0.0)
 
     def _clip_l1(self, values: tuple[float, ...]) -> tuple[float, ...]:
         if not values or any(not math.isfinite(value) for value in values):
@@ -59,3 +62,16 @@ class OpenDPQueryVectorPrivacy:
             return values
         factor = self._clipping_bound / norm
         return tuple(value * factor for value in values)
+
+
+class OpenDPHETrackPrivacy(OpenDPQueryVectorPrivacy):
+    """Light DP applied to a chunk embedding before CKKS encryption.
+
+    This is the "DP Module -> HE Module" step of the series design: the
+    Encrypted Vector Index stores CKKS ciphertexts of an epsilon-DP release,
+    so even a leaked CKKS secret key yields only DP-protected vectors. It is a
+    separate release from the FAISS one; per chunk, the two compose to
+    eps_faiss + eps_he for an attacker who obtains both.
+    """
+
+    mechanism = "opendp_he_track_vector_laplace"

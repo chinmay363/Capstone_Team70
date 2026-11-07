@@ -12,9 +12,10 @@ from hp_rag.core.exceptions import ConfigurationError
 from hp_rag.core.protocols import HomomorphicEncryptionProvider
 from hp_rag.retrieval.query_protection.service import ProtectedQuery, QueryProtectionService
 from hp_rag.retrieval.fusion import HybridRetrievalConfig, ReciprocalRankFusion
+from hp_rag.retrieval.access_filter import PreSearchAccessFilter
 from hp_rag.retrieval.lexical import BM25LexicalIndex
 from hp_rag.retrieval.vector_index.faiss_index import FaissProtectedVectorIndex
-from hp_rag.retrieval.vector_index.encrypted_index import EXACT, CKKSEncryptedVectorIndex, unit_vector
+from hp_rag.retrieval.vector_index.encrypted_index import SCORED_WITH_EXACT_QUERY, CKKSEncryptedVectorIndex, unit_vector
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +27,8 @@ class ProtectedRetrieval:
     refined_candidates: tuple[CandidateChunk, ...]
     lexical_candidates: tuple[CandidateChunk, ...] = ()
     fused_candidates: tuple[CandidateChunk, ...] = ()
+    # Policy check before search: rows the user could never be granted.
+    pre_search_excluded: int = 0
 
 
 class SecureRetrievalService:
@@ -68,8 +71,12 @@ class SecureRetrievalService:
             encrypt_query = getattr(self._he_provider, "encrypt_query", None)
             if encrypt_query is not None and self._encrypted_index is not None:
                 protected_query = replace(protected_query, encrypted_query=encrypt_query(unit_vector(query_vector)))
-            ann_candidates = self._dense_candidates(protected_query, search_vector, scope)
-            lexical_candidates = self._lexical_candidates(request.query, scope)
+            access_filter = (
+                PreSearchAccessFilter(request.user, request.dataset, request.purpose)
+                if self._configuration.pre_search_policy_enabled else None
+            )
+            ann_candidates = self._dense_candidates(protected_query, search_vector, scope, access_filter)
+            lexical_candidates = self._lexical_candidates(request.query, scope, access_filter)
             fused = self._fusion.fuse(ann_candidates, lexical_candidates, self._configuration)
             refined = self._refine_fused(search_vector, fused, lexical_candidates, request.top_k, protected_query.encrypted_query)
         except Exception as exc:
@@ -88,6 +95,7 @@ class SecureRetrievalService:
         return ProtectedRetrieval(
             protected_query, tuple(ann_candidates), tuple(refined),
             tuple(lexical_candidates), tuple(fused),
+            0 if access_filter is None else access_filter.excluded,
         )
 
     def _dense_candidates(
@@ -95,18 +103,21 @@ class SecureRetrievalService:
         protected_query: ProtectedQuery,
         query_vector: Sequence[float],
         scope: RetrievalScope | None,
+        access_filter: PreSearchAccessFilter | None = None,
     ) -> tuple[CandidateChunk, ...]:
         if not self._configuration.dense_enabled:
             return ()
         return self._query_protection.candidates(
             protected_query, tuple(query_vector), self._vector_index,
-            top_k=self._configuration.dense_k, scope=scope,
+            top_k=self._configuration.dense_k, scope=scope, access_filter=access_filter,
         )
 
-    def _lexical_candidates(self, query: str, scope: RetrievalScope | None) -> tuple[CandidateChunk, ...]:
+    def _lexical_candidates(self, query: str, scope: RetrievalScope | None, access_filter: PreSearchAccessFilter | None = None) -> tuple[CandidateChunk, ...]:
         if not self._configuration.bm25_enabled or self._lexical_index is None:
             return ()
-        return tuple(self._lexical_index.search(query, self._configuration.lexical_k, scope))
+        if access_filter is None:
+            return tuple(self._lexical_index.search(query, self._configuration.lexical_k, scope))
+        return tuple(self._lexical_index.search(query, self._configuration.lexical_k, scope, access_filter=access_filter))
 
     def _refine_fused(
         self,
@@ -131,7 +142,7 @@ class SecureRetrievalService:
             if current != set(candidate_vectors):
                 raise ConfigurationError("Encrypted vector index is out of step with the DP vector index.")
             ciphertexts = self._encrypted_index.ciphertexts(tuple(candidate_vectors))
-            exact = all(self._encrypted_index.source_for(chunk_id) == EXACT for chunk_id in ciphertexts)
+            exact = all(self._encrypted_index.source_for(chunk_id) in SCORED_WITH_EXACT_QUERY for chunk_id in ciphertexts)
             if exact and encrypted_query is not None:
                 refined = self._he_provider.refine_with_encrypted_query(encrypted_query, ciphertexts, len(ciphertexts))
             else:

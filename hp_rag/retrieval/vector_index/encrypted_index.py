@@ -15,6 +15,8 @@ from hp_rag.core.exceptions import ConfigurationError
 
 EXACT = "exact"  # CKKS encryption of the exact (unit-normalized) embedding
 DP_MIRROR = "dp"  # legacy: CKKS encryption of the DP vector FAISS holds
+DP_HE = "dp_he"  # series design: CKKS encryption of a light-DP release (own epsilon)
+SCORED_WITH_EXACT_QUERY = frozenset({EXACT, DP_HE})
 
 
 def unit_vector(values: Sequence[float]) -> tuple[float, ...]:
@@ -48,9 +50,11 @@ class CKKSEncryptedVectorIndex:
             self._entries, self._sources = self._load_manifest()
 
     def insert(self, chunk_id: str, vector_id: str, values: Sequence[float], source: str = DP_MIRROR) -> None:
-        if source not in {EXACT, DP_MIRROR}:
+        if source not in {EXACT, DP_MIRROR, DP_HE}:
             raise ConfigurationError("Unknown encrypted vector source.")
-        ciphertext = self._encryptor.encrypt_serialized(unit_vector(values) if source == EXACT else values)
+        # EXACT and DP_HE vectors are unit-normalized (post-processing for
+        # DP_HE) so encrypted dot products are cosine similarities.
+        ciphertext = self._encryptor.encrypt_serialized(unit_vector(values) if source in SCORED_WITH_EXACT_QUERY else values)
         with self._lock:
             if self._directory is None:
                 self._memory[chunk_id] = ciphertext
@@ -88,9 +92,16 @@ class CKKSEncryptedVectorIndex:
             return self._sources.get(chunk_id)
 
     def legacy_count(self) -> int:
-        """Ciphertexts that still mirror DP vectors (fixed by a rebuild)."""
+        """Ciphertexts that still mirror FAISS DP vectors (fixed by a rebuild)."""
         with self._lock:
-            return sum(1 for source in self._sources.values() if source != EXACT)
+            return sum(1 for source in self._sources.values() if source == DP_MIRROR)
+
+    def source_counts(self) -> dict[str, int]:
+        with self._lock:
+            counts: dict[str, int] = {}
+            for source in self._sources.values():
+                counts[source] = counts.get(source, 0) + 1
+            return counts
 
     def indexed_chunk_ids(self) -> tuple[str, ...]:
         with self._lock:
@@ -131,7 +142,7 @@ class CKKSEncryptedVectorIndex:
             if value.get("schema_version") == 2:
                 entries, sources = {}, {}
                 for chunk_id, item in value["entries"].items():
-                    if not isinstance(item, dict) or not isinstance(item.get("vector_id"), str) or item.get("source") not in {EXACT, DP_MIRROR}:
+                    if not isinstance(item, dict) or not isinstance(item.get("vector_id"), str) or item.get("source") not in {EXACT, DP_MIRROR, DP_HE}:
                         raise ValueError("invalid manifest entry")
                     entries[chunk_id], sources[chunk_id] = item["vector_id"], item["source"]
                 return entries, sources

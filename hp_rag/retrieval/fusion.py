@@ -14,6 +14,7 @@ class HybridRetrievalConfig:
     dense_enabled: bool = True
     bm25_enabled: bool = True
     metadata_filtering_enabled: bool = True
+    pre_search_policy_enabled: bool = True
     dense_k: int = 20
     lexical_k: int = 20
     fused_k: int = 20

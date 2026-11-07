@@ -163,6 +163,17 @@ an already-noised vector protects it twice and keeps none of the accuracy.
 With two tracks, noise only affects which candidates are fetched; their order
 comes from exact similarity computed under encryption.
 
+Series variant (ablation): setting `HP_RAG_DP_HE_EPSILON` to a number applies
+a separate OpenDP Laplace release (`OpenDPHETrackPrivacy`) to each embedding
+before CKKS encryption (Embedding -> DP -> HE -> Encrypted Vector Index; manifest
+source `dp_he`). A leaked CKKS key would then expose only DP vectors, at an
+accuracy cost: the existing epsilon sweep
+(`results/diagnostics/dp_normalization`) shows recall@5 of 0.23 / 0.30 / 0.53 at
+epsilon 1 / 100 / 250 against 1.0 without noise. The default is `off` (exact
+vectors), because ranking quality only returns at epsilon values that are hard
+to defend as a privacy guarantee. Changing the setting changes the DP
+configuration id, so the backend asks for a rebuild.
+
 Upgrade path: ciphertexts written before this change mirror DP vectors
 (manifest schema 1, source `dp`). They are still scored, with the DP query so
 both sides share one geometry, and startup prints how many remain. One
@@ -172,3 +183,25 @@ exact ciphertexts.
 Remaining plaintext, stated plainly: the query text is read by the local
 embedding model and by BM25 inside the backend's trusted zone, and the
 decrypted similarity scores are visible to the key holder (query side).
+
+### Policy check before search
+
+Before FAISS or BM25 rank anything, `PreSearchAccessFilter`
+(`hp_rag/retrieval/access_filter.py`) narrows the searchable rows to chunks the
+user could be granted: dataset scope, active lifecycle, clearance, role,
+department, every accessibility label, and purpose, which are the same
+attributes the PDP checks. Each index entry carries these non-content
+`AccessAttributes`. FAISS searches only the eligible rows through an
+`IDSelectorBatch`, and BM25 scores only eligible rows. Ineligible chunks
+therefore never take a candidate slot, never reach CKKS scoring, and never
+show up in ranks or timing.
+
+This is a narrowing step, not the authorization decision. Every surviving
+candidate still goes through IAM, then PDP/PEP, a signed grant, and KMA/CP-ABE
+before decryption, so a gap in the filter cannot widen access (a regression
+test checks the PEP backstop with the filter switched off). FAISS entries
+written before this change get their attributes backfilled from the storage
+metadata at startup, so no rebuild is needed. The filter can be switched off
+with `HP_RAG_RETRIEVAL_PRE_SEARCH_POLICY_ENABLED=false`, for example to compare
+evaluation runs.
+

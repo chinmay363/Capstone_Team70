@@ -150,7 +150,7 @@ def test_query_is_dp_noised_then_encrypted_and_only_the_ciphertext_is_scored() -
 
     seen = []
     original_search = faiss_index.search
-    faiss_index.search = lambda vector, *args: seen.append(tuple(vector)) or original_search(vector, *args)
+    faiss_index.search = lambda vector, *args, **kwargs: seen.append(tuple(vector)) or original_search(vector, *args, **kwargs)
     plaintext_paths = []
     provider.refine_encrypted = lambda *args: plaintext_paths.append(True)
     retrieval = SecureRetrievalService(

@@ -322,7 +322,7 @@ def _configured_dataset_adapter(settings: Settings):
 
 def _dp_configuration_id(settings: Settings) -> str:
     """Stable public identifier; it contains no keys, vectors, or plaintext."""
-    value = json.dumps({"epsilon": settings.dp_embedding_epsilon, "delta": settings.dp_embedding_delta, "clipping_bound": settings.dp_embedding_clipping_bound, "sensitivity": settings.dp_embedding_sensitivity, "budget": settings.dp_embedding_budget_epsilon}, sort_keys=True, separators=(",", ":"))
+    value = json.dumps({"epsilon": settings.dp_embedding_epsilon, "delta": settings.dp_embedding_delta, "clipping_bound": settings.dp_embedding_clipping_bound, "sensitivity": settings.dp_embedding_sensitivity, "budget": settings.dp_embedding_budget_epsilon, **({"he_epsilon": settings.dp_he_epsilon} if settings.dp_he_epsilon is not None else {})}, sort_keys=True, separators=(",", ":"))
     return "opendp-vector-laplace-" + hashlib.sha256(value.encode("utf-8")).hexdigest()[:16]
 
 

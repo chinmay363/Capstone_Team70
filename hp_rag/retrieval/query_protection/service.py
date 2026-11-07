@@ -88,6 +88,7 @@ class QueryProtectionService:
         *,
         top_k: int | None = None,
         scope: RetrievalScope | None = None,
+        access_filter=None,
     ) -> tuple[CandidateChunk, ...]:
         """Handoff a transient encoded vector to ANN without exposing query text."""
         if not query_vector:
@@ -95,7 +96,9 @@ class QueryProtectionService:
         candidate_count = protected.top_k if top_k is None else top_k
         if candidate_count <= 0:
             raise ConfigurationError("A positive protected candidate count is required.")
-        return tuple(index.search(query_vector, candidate_count, scope))
+        if access_filter is None:
+            return tuple(index.search(query_vector, candidate_count, scope))
+        return tuple(index.search(query_vector, candidate_count, scope, access_filter=access_filter))
 
     @staticmethod
     def audit_event(protected: ProtectedQuery, outcome: str) -> AuditEvent:

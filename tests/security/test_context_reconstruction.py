@@ -281,8 +281,20 @@ def test_faiss_ckks_candidates_flow_to_authorized_context_reconstruction(tmp_pat
     credential = iam.issue_token(identity.user_id).access_token
 
     protected = retrieval.retrieve(value, (1.0, 0.0))
-    assert {candidate.chunk_id for candidate in protected.refined_candidates} == {allowed.chunk_id, denied.chunk_id}
+    # Policy check before search keeps the ineligible chunk out of ranking...
+    assert {candidate.chunk_id for candidate in protected.refined_candidates} == {allowed.chunk_id}
+    assert protected.pre_search_excluded == 1
     result = context.retrieve_and_reconstruct(value, credential, (1.0, 0.0))
 
     assert result.authorized_chunk_ids == (allowed.chunk_id,)
     assert tuple(chunk.content for chunk in result.chunks) == ("authorized retrieval context",)
+
+    # ...and with it switched off, the per-chunk PEP still denies it.
+    from hp_rag.retrieval import HybridRetrievalConfig
+    unfiltered = SecureRetrievalService(
+        QueryProtectionService(b"q" * 32), index, TenSEALCKKSProvider(2),
+        configuration=HybridRetrievalConfig(bm25_enabled=False, pre_search_policy_enabled=False),
+    )
+    assert {candidate.chunk_id for candidate in unfiltered.retrieve(value, (1.0, 0.0)).refined_candidates} == {allowed.chunk_id, denied.chunk_id}
+    backstop = ContextReconstructionService(iam, unfiltered, pep, storage, InMemoryPolicyRepository((policy(allowed), policy(denied))))
+    assert backstop.retrieve_and_reconstruct(value, credential, (1.0, 0.0)).authorized_chunk_ids == (allowed.chunk_id,)

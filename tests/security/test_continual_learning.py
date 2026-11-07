@@ -226,6 +226,33 @@ def test_encrypted_vector_index_follows_ingest_supersede_and_delete(tmp_path) ->
     assert not list((tmp_path / "he").glob("*.ckks"))
 
 
+def test_series_layering_stores_a_light_dp_release_in_the_encrypted_index(tmp_path) -> None:
+    from hp_rag.he import TenSEALCKKSProvider
+    from hp_rag.privacy import OpenDPHETrackPrivacy
+    from hp_rag.vector_index import CKKSEncryptedVectorIndex
+    from hp_rag.retrieval.vector_index.encrypted_index import DP_HE
+
+    continual, principal, credential, *_ = services(tmp_path)
+    encrypted = CKKSEncryptedVectorIndex(TenSEALCKKSProvider(2).scorer, tmp_path / "he")
+    released = []
+
+    class RecordingPrivacy(OpenDPHETrackPrivacy):
+        def release(self, operation_id, values):
+            result = super().release(operation_id, values)
+            released.append((operation_id, tuple(values), result[0]))
+            return result
+
+    continual._encrypted_index = encrypted  # type: ignore[attr-defined]
+    continual._he_track_privacy = RecordingPrivacy(250.0, 1.0, 1.0)  # type: ignore[attr-defined]
+
+    result = continual.ingest("he-dp-v1", document(1, PLAINTEXT_V1), principal.user_id, credential)
+
+    assert {encrypted.source_for(chunk_id) for chunk_id in result.chunk_ids} == {DP_HE}
+    assert len(released) == len(result.chunk_ids)
+    assert all(operation_id.startswith("dp:he:") and noised != exact for operation_id, exact, noised in released)
+    assert CKKSEncryptedVectorIndex(TenSEALCKKSProvider(2).scorer, tmp_path / "he").source_counts() == {DP_HE: len(result.chunk_ids)}
+
+
 def test_upload_the_uploader_cannot_read_is_rejected_without_leaving_stuck_state(tmp_path) -> None:
     continual, principal, credential, _, repository, _, _, _, versions, _, _, _, _, _ = services(tmp_path)
     blocked = Document("enron", "legal-001", "local", PLAINTEXT_V1, security_metadata={"allowed_departments": "legal"})

@@ -48,6 +48,14 @@ def _read_nonnegative_float(name: str, value: str) -> float:
     return number
 
 
+def _read_optional_he_epsilon(value: str) -> float | None:
+    """HE-track DP epsilon; "off"/"none"/"0" stores exact vectors (ablation)."""
+    normalized = value.strip().lower()
+    if normalized in {"off", "none", "0", ""}:
+        return None
+    return _read_positive_float("HP_RAG_DP_HE_EPSILON", value)
+
+
 def _read_bool(name: str, value: str) -> bool:
     normalized = value.strip().lower()
     if normalized in {"1", "true", "yes"}:
@@ -120,6 +128,8 @@ class Settings:
     evaluation_global_retrieval: bool
     evaluation_document_scoped_retrieval: bool
     dp_query_vector_enabled: bool = True
+    retrieval_pre_search_policy_enabled: bool = True
+    dp_he_epsilon: float | None = None
 
     @property
     def dataset_root(self) -> Path:
@@ -214,6 +224,8 @@ class Settings:
             iam_token_signing_key_reference=source.get("HP_RAG_IAM_TOKEN_SIGNING_KEY_REFERENCE"),
             application_port=port,
             ablation_variant=source.get("HP_RAG_ABLATION_VARIANT") or None,
+            dp_he_epsilon=_read_optional_he_epsilon(source.get("HP_RAG_DP_HE_EPSILON", "off")),
+            retrieval_pre_search_policy_enabled=_read_bool("HP_RAG_RETRIEVAL_PRE_SEARCH_POLICY_ENABLED", source.get("HP_RAG_RETRIEVAL_PRE_SEARCH_POLICY_ENABLED", "true")),
             dp_query_vector_enabled=_read_bool("HP_RAG_DP_QUERY_VECTOR_ENABLED", source.get("HP_RAG_DP_QUERY_VECTOR_ENABLED", "true")),
             retrieval_dense_enabled=_read_bool("HP_RAG_RETRIEVAL_DENSE_ENABLED", source.get("HP_RAG_RETRIEVAL_DENSE_ENABLED", "true")),
             retrieval_bm25_enabled=_read_bool("HP_RAG_RETRIEVAL_BM25_ENABLED", source.get("HP_RAG_RETRIEVAL_BM25_ENABLED", "true")),

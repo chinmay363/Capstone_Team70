@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Mapping, Sequence
+from typing import Callable, Mapping, Sequence
 
 from rank_bm25 import BM25Okapi
 
 from hp_rag.core.models import CandidateChunk, DocumentChunk, LifecycleStatus, RetrievalScope
 from hp_rag.core.exceptions import ConfigurationError
+from hp_rag.retrieval.access_filter import AccessAttributes
 
 
 def tokenize(text: str) -> tuple[str, ...]:
@@ -25,6 +26,7 @@ class LexicalChunkMetadata:
     document_id: str
     chunk_id: str
     descriptive_metadata: Mapping[str, str]
+    access: AccessAttributes | None = None
 
 
 class BM25LexicalIndex:
@@ -47,7 +49,8 @@ class BM25LexicalIndex:
         if not tokens:
             raise ConfigurationError("Lexical indexing requires non-empty chunk text.")
         metadata = LexicalChunkMetadata(
-            chunk.dataset, chunk.document_id, chunk.chunk_id, dict(chunk.descriptive_metadata)
+            chunk.dataset, chunk.document_id, chunk.chunk_id, dict(chunk.descriptive_metadata),
+            AccessAttributes.from_resource(chunk),
         )
         self._records[chunk.chunk_id] = (metadata, tokens)
         self._rebuild()
@@ -68,15 +71,27 @@ class BM25LexicalIndex:
         query: str,
         top_k: int,
         scope: RetrievalScope | None = None,
+        access_filter: Callable[[str, AccessAttributes | None], bool] | None = None,
     ) -> Sequence[CandidateChunk]:
         if top_k <= 0:
             raise ConfigurationError("BM25 top_k must be positive.")
         query_tokens = tokenize(query)
         if not query_tokens or self._index is None:
             return ()
-        scores = self._index.get_scores(list(query_tokens))
+        if access_filter is None:
+            rows = list(range(len(self._row_chunk_ids)))
+            scores = list(self._index.get_scores(list(query_tokens)))
+        else:
+            # Policy check before search: score only eligible chunks.
+            rows = [
+                row for row, chunk_id in enumerate(self._row_chunk_ids)
+                if access_filter(self._records[chunk_id][0].dataset, self._records[chunk_id][0].access)
+            ]
+            if not rows:
+                return ()
+            scores = list(self._index.get_batch_scores(list(query_tokens), rows))
         ranked = sorted(
-            enumerate(scores),
+            zip(rows, scores),
             key=lambda item: (-float(item[1]), self._row_chunk_ids[item[0]]),
         )
         results: list[CandidateChunk] = []

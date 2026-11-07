@@ -63,6 +63,7 @@ class ContinualLearningService:
         request_binding_key: bytes | None = None,
         lexical_index: BM25LexicalIndex | None = None,
         encrypted_index=None,
+        he_track_privacy=None,
     ) -> None:
         self._iam = iam
         self._ingestion = ingestion
@@ -79,6 +80,7 @@ class ContinualLearningService:
         self._observability = observability
         self._lexical_index = lexical_index
         self._encrypted_index = encrypted_index
+        self._he_track_privacy = he_track_privacy
         if request_binding_key is None or len(request_binding_key) < 32:
             raise ConfigurationError("Continual-learning request binding key must contain at least 32 bytes.")
         self._request_binding_key = request_binding_key
@@ -210,11 +212,18 @@ class ContinualLearningService:
             protected = self._privacy.protect(embedding, chunk.classification.privacy_level)
             self._index.insert(chunk, protected)
             if self._encrypted_index is not None:
-                # Two-track storage: FAISS keeps the DP vector for candidate
-                # search; the encrypted index keeps the exact vector, which
-                # CKKS protects, for accurate encrypted scoring.
-                from hp_rag.retrieval.vector_index.encrypted_index import EXACT
-                self._encrypted_index.insert(chunk.chunk_id, protected.metadata.vector_id, embedding.values, source=EXACT)
+                # Series layering: Embedding -> DP Module -> HE Module ->
+                # Encrypted Vector Index. The HE track gets its own, lighter
+                # DP release (HP_RAG_DP_HE_EPSILON) so encrypted ranking stays
+                # useful, and a leaked CKKS key still exposes only DP vectors.
+                # Without HE-track DP configured the exact vector is stored
+                # (ablation baseline).
+                from hp_rag.retrieval.vector_index.encrypted_index import DP_HE, EXACT
+                if self._he_track_privacy is not None:
+                    released, _ = self._he_track_privacy.release(f"dp:he:{protected.metadata.vector_id}", embedding.values)
+                    self._encrypted_index.insert(chunk.chunk_id, protected.metadata.vector_id, released, source=DP_HE)
+                else:
+                    self._encrypted_index.insert(chunk.chunk_id, protected.metadata.vector_id, embedding.values, source=EXACT)
         self._stage_encrypted_vectors(chunks)
 
     def _stage_encrypted_vectors(self, chunks) -> None:
