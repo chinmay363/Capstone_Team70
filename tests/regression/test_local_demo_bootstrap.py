@@ -56,6 +56,29 @@ def test_local_bootstrap_writes_random_secrets_and_hashed_credentials_only(setti
     assert LocalRuntimeSecretStore(paths.secrets).load().iam_signing_key
 
 
+
+def test_admin_set_password_creates_a_hashed_login_for_a_new_user(settings: Settings) -> None:
+    passwords = {name: secrets.token_urlsafe(18) for name in ("demo-admin", "demo-researcher", "demo-restricted")}
+    bootstrap_local_users(settings, passwords=passwords)
+    paths = LocalDemoPaths.for_settings(settings)
+    users = FileUserRepository(paths.users)
+    login = LocalPasswordLoginProvider(users, paths.credentials)
+    researcher = users.get("demo-researcher")
+    users.put(type(researcher)("new-analyst", researcher.role, researcher.department, researcher.clearance_level,
+                               researcher.dataset_scope, researcher.purpose, "active"))
+
+    login.set_password("new-analyst", "brand-new-password-1")
+    login.set_password("demo-researcher", "replacement-password")
+
+    contents = paths.credentials.read_text(encoding="utf-8")
+    assert "brand-new-password-1" not in contents and "replacement-password" not in contents
+    assert login.authenticate_login("new-analyst", "brand-new-password-1") == "new-analyst"
+    assert login.authenticate_login("demo-researcher", "replacement-password") == "demo-researcher"
+    assert login.authenticate_login("demo-admin", passwords["demo-admin"]) == "demo-admin"
+    with pytest.raises(Exception):
+        login.authenticate_login("demo-researcher", passwords["demo-researcher"])
+
+
 @dataclass
 class _Record:
     dataset: str

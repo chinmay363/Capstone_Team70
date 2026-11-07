@@ -14,6 +14,7 @@ from hp_rag.retrieval.query_protection.service import ProtectedQuery, QueryProte
 from hp_rag.retrieval.fusion import HybridRetrievalConfig, ReciprocalRankFusion
 from hp_rag.retrieval.lexical import BM25LexicalIndex
 from hp_rag.retrieval.vector_index.faiss_index import FaissProtectedVectorIndex
+from hp_rag.retrieval.vector_index.encrypted_index import CKKSEncryptedVectorIndex
 
 
 @dataclass(frozen=True, slots=True)
@@ -39,6 +40,7 @@ class SecureRetrievalService:
         lexical_index: BM25LexicalIndex | None = None,
         configuration: HybridRetrievalConfig | None = None,
         fusion: ReciprocalRankFusion | None = None,
+        encrypted_index: CKKSEncryptedVectorIndex | None = None,
     ) -> None:
         self._query_protection = query_protection
         self._vector_index = vector_index
@@ -51,6 +53,7 @@ class SecureRetrievalService:
         if self._configuration.bm25_enabled and lexical_index is None:
             raise ConfigurationError("BM25 retrieval is enabled but no trusted lexical index is configured.")
         self._fusion = fusion or ReciprocalRankFusion()
+        self._encrypted_index = encrypted_index
 
     def retrieve(self, request: RetrievalRequest, query_vector: Sequence[float]) -> ProtectedRetrieval:
         if not query_vector:
@@ -111,7 +114,19 @@ class SecureRetrievalService:
         candidate_vectors = self._vector_index.candidate_vectors(fused)
         if not candidate_vectors:
             return tuple(fused[:top_k])
-        refined = self._he_provider.refine_candidates(query_vector, candidate_vectors, len(candidate_vectors))
+        if self._encrypted_index is not None:
+            # Score against the stored CKKS ciphertexts (Encrypted Vector
+            # Index); candidate vectors are not re-read in plaintext here.
+            current = {
+                chunk_id for chunk_id in candidate_vectors
+                if self._encrypted_index.vector_id_for(chunk_id) == self._vector_index.metadata_for(chunk_id).vector_id
+            }
+            if current != set(candidate_vectors):
+                raise ConfigurationError("Encrypted vector index is out of step with the DP vector index.")
+            ciphertexts = self._encrypted_index.ciphertexts(tuple(candidate_vectors))
+            refined = self._he_provider.refine_encrypted(query_vector, ciphertexts, len(ciphertexts))
+        else:
+            refined = self._he_provider.refine_candidates(query_vector, candidate_vectors, len(candidate_vectors))
         fused_by_id = {candidate.chunk_id: candidate for candidate in fused}
         semantic_candidates = tuple(
             CandidateChunk(

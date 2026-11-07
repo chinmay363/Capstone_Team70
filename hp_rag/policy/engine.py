@@ -56,9 +56,10 @@ class RuleBasedPolicyEngine(PolicyEngine):
             return "User dataset scope excludes the resource."
         if resource.required_clearance is not None and user.clearance_level < resource.required_clearance:
             return "User clearance is insufficient."
-        if resource.allowed_roles and user.role.name not in resource.allowed_roles:
+        # Roles and departments are matched case-insensitively ("Research" == "research").
+        if resource.allowed_roles and user.role.name.lower() not in {item.lower() for item in resource.allowed_roles}:
             return "User role is not allowed for the resource."
-        if resource.allowed_departments and user.department not in resource.allowed_departments:
+        if resource.allowed_departments and user.department.lower() not in {item.lower() for item in resource.allowed_departments}:
             return "User department is not allowed for the resource."
         if resource.access_labels and not resource.access_labels <= user.access_labels:
             return "User does not hold every accessibility label on the resource."

@@ -110,8 +110,8 @@ class DocumentSecurityAttributes:
                 raise PolicyEvaluationError(f"Unknown required_clearance '{clearance_text}'.") from exc
         labels = cls._values(metadata.get("security_labels")) | cls._values(metadata.get("security_label"))
         return cls(
-            allowed_roles=cls._values(metadata.get("allowed_roles")),
-            allowed_departments=cls._values(metadata.get("allowed_departments")),
+            allowed_roles=frozenset(item.lower() for item in cls._values(metadata.get("allowed_roles"))),
+            allowed_departments=frozenset(item.lower() for item in cls._values(metadata.get("allowed_departments"))),
             required_clearance=clearance,
             labels=frozenset(label.lower() for label in labels),
         )

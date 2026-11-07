@@ -93,3 +93,29 @@ save/load/snapshot API. A protected process restart therefore requires
 controlled re-ingestion to rebuild lexical retrieval, rather than attempting
 to recover tokens from encrypted storage or creating a plaintext index at
 rest.
+
+## Encrypted Vector Index (HE at indexing time)
+
+Every DP-protected vector that enters FAISS is also CKKS-encrypted and stored
+in `CKKSEncryptedVectorIndex` (`hp_rag/retrieval/vector_index/encrypted_index.py`),
+one ciphertext file per chunk plus a manifest, under
+`var/local_demo/he_vectors/` in the local demo. Ingestion writes it, supersession
+and deletion remove it, and deletion verification checks it
+(`he_reference_removed`). At query time the CKKS refinement scores the encrypted
+query against these stored ciphertexts instead of re-reading and re-encrypting
+plaintext candidate vectors; if the two indexes disagree, retrieval fails closed.
+
+The CKKS context is persisted by `CKKSContextStore`
+(`hp_rag/security/homomorphic/context_store.py`): the serialized context
+including its secret key is AES-GCM-wrapped with a key derived (HKDF-SHA256)
+from the KMA master key, so stored ciphertexts remain usable after a restart.
+Galois and relinearization keys are regenerated on load rather than stored.
+
+On startup the bootstrapper backfills missing ciphertexts from the stored DP
+vectors and prunes orphans, so a corpus prepared before this index existed is
+upgraded without re-embedding. Each ciphertext is about 330 KB at the default
+CKKS parameters (poly modulus 8192, dimension up to 4096).
+
+Limitation: the secret key still lives in the same process that computes the
+encrypted scores; separating the key holder from the scoring side is the next
+step in the architecture.

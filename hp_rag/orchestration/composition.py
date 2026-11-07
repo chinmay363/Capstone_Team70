@@ -13,7 +13,7 @@ from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.exceptions import ConfigurationError
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
-from hp_rag.he import TenSEALCKKSProvider
+from hp_rag.he import CKKSContextStore, TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
 from hp_rag.ingestion import DocumentIngestionService
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
@@ -22,7 +22,8 @@ from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPriva
 from hp_rag.query_protection import QueryProtectionService
 from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
 from hp_rag.reranking import AuthorizationSafeReranker, RerankingConfiguration, SentenceTransformersCrossEncoderReranker
-from hp_rag.vector_index import FaissProtectedVectorIndex
+from hp_rag.vector_index import CKKSEncryptedVectorIndex, FaissProtectedVectorIndex
+from pathlib import Path
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,6 +58,7 @@ class ProtectedRuntime:
     deletion: DeletionService
     continual_learning: ContinualLearningService
     observability: ObservabilityService
+    encrypted_index: CKKSEncryptedVectorIndex | None = None
 
 
 class ProtectedRuntimeFactory:
@@ -72,6 +74,7 @@ class ProtectedRuntimeFactory:
         policies: PolicyRepository | None = None,
         ingestion: DocumentIngestionService | None = None,
         vector_index: FaissProtectedVectorIndex | None = None,
+        encrypted_index_directory: Path | None = None,
     ) -> ProtectedRuntime:
         if settings.ablation_variant:
             raise ConfigurationError(
@@ -100,8 +103,9 @@ class ProtectedRuntimeFactory:
         observability = ObservabilityService(audit, MonitoringService())
         grants = AuthorizationGrantIssuer(secrets.authorization_capability_key)
         pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants, observability)
+        master_keys = LocalFileMasterKeyProvider(settings.storage_root / "kma" / "master.key")
         kma = KeyManagementService(
-            LocalFileMasterKeyProvider(settings.storage_root / "kma" / "master.key"),
+            master_keys,
             protected_keys,
             grants,
             observability,
@@ -156,10 +160,18 @@ class ProtectedRuntimeFactory:
             raise ConfigurationError("Protected runtime requires HP_RAG_EMBEDDING_DIMENSION for FAISS and CKKS.")
         index = vector_index or FaissProtectedVectorIndex(dimension, attestor)
         lexical_index = BM25LexicalIndex() if settings.retrieval_bm25_enabled else None
+        # The CKKS context is persisted (secret key wrapped under the KMA master
+        # key) whenever the encrypted vector index is persisted, so stored
+        # ciphertexts remain decryptable-by-score after a restart.
+        if encrypted_index_directory is not None:
+            he_provider = CKKSContextStore(encrypted_index_directory / "ckks_context.json", master_keys).load_or_create(dimension)
+        else:
+            he_provider = TenSEALCKKSProvider(dimension)
+        encrypted_index = CKKSEncryptedVectorIndex(he_provider, encrypted_index_directory)
         retrieval = SecureRetrievalService(
             QueryProtectionService(secrets.query_reference_key),
             index,
-            TenSEALCKKSProvider(dimension),
+            he_provider,
             observability=observability,
             lexical_index=lexical_index,
             configuration=HybridRetrievalConfig(
@@ -174,6 +186,7 @@ class ProtectedRuntimeFactory:
                 lexical_weight=settings.retrieval_lexical_weight,
                 rrf_rank_constant=settings.retrieval_rrf_rank_constant,
             ),
+            encrypted_index=encrypted_index,
         )
         deletion_operations = FileDeletionOperationRepository(settings.storage_root / "deletion" / "operations.json")
         versions = FileDocumentVersionRepository(settings.storage_root / "continual" / "versions.json")
@@ -225,14 +238,16 @@ class ProtectedRuntimeFactory:
             deletion_operations,
             observability,
             lexical_index=lexical_index,
+            encrypted_index=encrypted_index,
         )
         continual_learning = ContinualLearningService(
             iam, ingestion, pep, policies, storage, embeddings, privacy, index, kma,
             versions, continual_operations, deletion_operations, observability,
             secrets.audit_pseudonymization_key,
             lexical_index=lexical_index,
+            encrypted_index=encrypted_index,
         )
-        return ProtectedRuntime(iam, policies, pep, storage, embeddings, privacy, index, lexical_index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability)
+        return ProtectedRuntime(iam, policies, pep, storage, embeddings, privacy, index, lexical_index, retrieval, context_reconstruction, response_privacy, generation, deletion, continual_learning, observability, encrypted_index)
 
     @staticmethod
     def _minio_client(settings: Settings, secrets: RuntimeSecrets) -> object:

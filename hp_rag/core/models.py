@@ -410,6 +410,9 @@ class GenerationResult:
     model_identifier: str
     privacy_operations: tuple[PrivacyOperation, ...] = ()
     citations: tuple[ContextCitation, ...] = ()
+    # "released", "withheld_by_privacy_gate" (output-DP randomized response
+    # abstained) or "no_authorized_context" (nothing the user may read matched).
+    release_outcome: str = "released"
 
 
 @dataclass(frozen=True, slots=True)

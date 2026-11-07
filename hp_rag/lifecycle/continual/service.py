@@ -16,7 +16,7 @@ from hp_rag.lifecycle.deletion import DeletionOperationRepository
 from hp_rag.core.models import Document
 from hp_rag.retrieval.dense import EmbeddingService
 from hp_rag.security.encryption import EncryptedChunkStorageService
-from hp_rag.core.exceptions import AuthenticationError, ConfigurationError, ResourceNotFoundError
+from hp_rag.core.exceptions import AuthenticationError, ConfigurationError, PolicyEvaluationError, ResourceNotFoundError
 from hp_rag.identity import IAMService
 from hp_rag.ingestion import DocumentIngestionService
 from hp_rag.key_management import KeyManagementService
@@ -62,6 +62,7 @@ class ContinualLearningService:
         observability: ObservabilityService | None = None,
         request_binding_key: bytes | None = None,
         lexical_index: BM25LexicalIndex | None = None,
+        encrypted_index=None,
     ) -> None:
         self._iam = iam
         self._ingestion = ingestion
@@ -77,6 +78,7 @@ class ContinualLearningService:
         self._deletion_operations = deletion_operations
         self._observability = observability
         self._lexical_index = lexical_index
+        self._encrypted_index = encrypted_index
         if request_binding_key is None or len(request_binding_key) < 32:
             raise ConfigurationError("Continual-learning request binding key must contain at least 32 bytes.")
         self._request_binding_key = request_binding_key
@@ -87,6 +89,11 @@ class ContinualLearningService:
         user = self._iam.authenticate(credential)
         if user.user_id != requested_by or document.dataset not in user.dataset_scope:
             raise AuthenticationError("Continual-learning request does not match the authenticated identity scope.")
+        if self._operations.get(request_id) is None:
+            # Validate attributes and the uploader's own access before any
+            # state is written, so a rejected upload cannot leave the document
+            # stuck in an incomplete "updating" state.
+            self._preflight(document, user, request_id)
         operation = self._operation_for(request_id, document, user.user_id)
         if operation.status == "active":
             return self._result(operation)
@@ -112,6 +119,21 @@ class ContinualLearningService:
     def retry(self, request_id: str, document: Document, requested_by: str, credential: str) -> ContinualLearningResult:
         """Explicit idempotent alias; the request ID binds the recovery work."""
         return self.ingest(request_id, document, requested_by, credential)
+
+    def _preflight(self, document: Document, user, request_id: str) -> None:
+        try:
+            prepared = self._ingestion.prepare_document(document)
+        except PolicyEvaluationError as exc:
+            raise ConfigurationError(f"Upload rejected: {exc}") from exc
+        policies = {policy.policy_id: policy for policy in prepared.policies}
+        attributes = {"dataset": document.dataset, "purpose": user.purpose, "request_id": request_id}
+        for chunk in prepared.chunks:
+            decision = self._pep.decide(user, chunk, attributes, policies.get(chunk.access_policy_id or ""))
+            if not decision.is_allowed:
+                raise ConfigurationError(
+                    "Upload rejected: you would not be allowed to read this document yourself ("
+                    + decision.reason.rstrip(".") + "). Check its roles, departments, clearance and labels."
+                )
 
     def _operation_for(self, request_id: str, document: Document, user_id: str) -> ContinualOperation:
         existing = self._operations.get(request_id)
@@ -179,6 +201,7 @@ class ContinualLearningService:
     def _stage_protected_embeddings(self, chunks) -> None:
         missing = tuple(chunk for chunk in chunks if self._index.metadata_for(chunk.chunk_id) is None)
         if not missing:
+            self._stage_encrypted_vectors(chunks)
             return
         batch = self._embeddings.embed_chunks(missing)
         for chunk, embedding in zip(batch.chunks, batch.embeddings, strict=True):
@@ -186,6 +209,14 @@ class ContinualLearningService:
                 raise ConfigurationError("DP embedding requires completed chunk classification.")
             protected = self._privacy.protect(embedding, chunk.classification.privacy_level)
             self._index.insert(chunk, protected)
+        self._stage_encrypted_vectors(chunks)
+
+    def _stage_encrypted_vectors(self, chunks) -> None:
+        """Mirror each new DP vector into the CKKS Encrypted Vector Index."""
+        if self._encrypted_index is None:
+            return
+        from hp_rag.retrieval.vector_index.encrypted_index import synchronize_encrypted_index
+        synchronize_encrypted_index(self._index, self._encrypted_index, tuple(chunk.chunk_id for chunk in chunks))
 
     def _stage_lexical_index(self, chunks) -> None:
         """Build the trusted in-memory lexical branch from transient ingestion text."""
@@ -203,6 +234,8 @@ class ContinualLearningService:
                 self._kma.revoke_key(target.encryption_key_id, "superseded_version")
         for target in operation.previous_targets:
             self._index.delete(target.chunk_id)
+            if self._encrypted_index is not None:
+                self._encrypted_index.delete(target.chunk_id)
             if self._lexical_index is not None:
                 self._lexical_index.delete(target.chunk_id)
             self._storage.delete_encrypted_chunk(target.chunk_id)

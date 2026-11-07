@@ -51,7 +51,7 @@ class GenerationService:
         authorized_chunks = reconstructed.chunks
         if not authorized_chunks:
             self._record("LLM_GENERATION", "not_invoked", request, authorized_count=0)
-            return GenerationResult(request.request_id, "I don't know.", "not-invoked")
+            return GenerationResult(request.request_id, "I don't know.", "not-invoked", release_outcome="no_authorized_context")
         try:
             if self._reranker is not None:
                 authorized_chunks = self._reranker.rerank(

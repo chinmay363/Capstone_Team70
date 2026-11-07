@@ -119,6 +119,13 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
         """Return non-content identities for persistent-state integrity checks."""
         return tuple(self._records)
 
+    def stored_vector(self, chunk_id: str) -> tuple[float, ...]:
+        """Return the DP-protected vector for one chunk (for HE index mirroring)."""
+        record = self._records.get(chunk_id)
+        if record is None:
+            raise ConfigurationError("No DP-protected vector is indexed for the chunk.")
+        return record[1]
+
     def candidate_vectors(self, candidates: Sequence[CandidateChunk]) -> dict[str, tuple[float, ...]]:
         """Return only current DP-protected vectors for an ANN candidate set."""
         result: dict[str, tuple[float, ...]] = {}

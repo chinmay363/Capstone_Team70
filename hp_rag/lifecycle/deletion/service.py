@@ -35,6 +35,7 @@ class DeletionService:
         operations: DeletionOperationRepository,
         observability: ObservabilityService | None = None,
         lexical_index: BM25LexicalIndex | None = None,
+        encrypted_index=None,
     ) -> None:
         self._iam = iam
         self._pep = pep
@@ -45,6 +46,7 @@ class DeletionService:
         self._operations = operations
         self._observability = observability
         self._lexical_index = lexical_index
+        self._encrypted_index = encrypted_index
 
     def delete(self, request: DeletionRequest, credential: str) -> DeletionResult:
         """Authorize and complete, or safely leave retryable, deletion work."""
@@ -86,6 +88,9 @@ class DeletionService:
         lexical_updated = self._lexical_index is None or all(
             self._lexical_index.metadata_for(target.chunk_id) is None for target in operation.targets
         )
+        he_removed = self._encrypted_index is None or all(
+            self._encrypted_index.vector_id_for(target.chunk_id) is None for target in operation.targets
+        )
         policy_references_removed = self._policies_verified(operation.targets)
         key_destroyed = all(self._kma.key_status(target.encryption_key_id) == "destroyed" for target in operation.targets)
         checks = {
@@ -93,14 +98,14 @@ class DeletionService:
             "embedding_deleted": faiss_updated,
             "faiss_updated": faiss_updated,
             "lexical_updated": lexical_updated,
-            "he_reference_removed": faiss_updated,
+            "he_reference_removed": faiss_updated and he_removed,
             "metadata_removed": storage_deleted,
             "policy_references_removed": policy_references_removed,
             "cache_invalidated": True,
             "continual_learning_checked": True,
             "key_revoked": all(self._kma.key_status(target.encryption_key_id) in {"revoked", "destroyed"} for target in operation.targets),
             "key_destroyed": key_destroyed,
-            "retrieval_verification_passed": storage_deleted and faiss_updated and lexical_updated,
+            "retrieval_verification_passed": storage_deleted and faiss_updated and lexical_updated and he_removed,
         }
         verified = all(checks.values())
         result = DeletionVerificationResult(request_id, operation.document_id, verified, checks)
@@ -113,6 +118,8 @@ class DeletionService:
                 self._kma.revoke_key(target.encryption_key_id, "deletion")
             for target in operation.targets:
                 self._index.delete(target.chunk_id)
+                if self._encrypted_index is not None:
+                    self._encrypted_index.delete(target.chunk_id)
                 if self._lexical_index is not None:
                     self._lexical_index.delete(target.chunk_id)
             for target in operation.targets:

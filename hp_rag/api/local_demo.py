@@ -180,6 +180,13 @@ class LocalPasswordLoginProvider(LoginProvider):
         except Exception as exc:
             raise AuthenticationError("Invalid local development credentials.") from exc
 
+    def set_password(self, user_id: str, password: str) -> None:
+        if len(password) < 12:
+            raise ConfigurationError("Local demo passwords must contain at least 12 characters.")
+        records = self._read() if self._path.exists() else {}
+        records[user_id] = _password_record(password)
+        _write_credentials(self._path, records)
+
     def _read(self) -> dict[str, dict[str, object]]:
         if not self._path.exists():
             raise AuthenticationError("Local development credential bootstrap has not been run.")
@@ -232,19 +239,27 @@ def bootstrap_local_users(settings: Settings, *, reset: bool = False, passwords:
         if len(password) < 12:
             raise ConfigurationError("Local demo passwords must contain at least 12 characters.")
         users.put(user)
-        salt = secrets.token_bytes(16)
-        verifier = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS, dklen=32)
-        records[user.user_id] = {
-            "iterations": _PASSWORD_ITERATIONS,
-            "salt": base64.b64encode(salt).decode("ascii"),
-            "verifier": base64.b64encode(verifier).decode("ascii"),
-        }
-    paths.credentials.parent.mkdir(parents=True, exist_ok=True)
-    temporary = paths.credentials.with_suffix(".tmp")
-    temporary.write_text(json.dumps(records, sort_keys=True), encoding="utf-8")
-    os.replace(temporary, paths.credentials)
+        records[user.user_id] = _password_record(password)
+    _write_credentials(paths.credentials, records)
+
+
+def _password_record(password: str) -> dict[str, object]:
+    salt = secrets.token_bytes(16)
+    verifier = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PASSWORD_ITERATIONS, dklen=32)
+    return {
+        "iterations": _PASSWORD_ITERATIONS,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "verifier": base64.b64encode(verifier).decode("ascii"),
+    }
+
+
+def _write_credentials(path: Path, records: Mapping[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(json.dumps(dict(records), sort_keys=True), encoding="utf-8")
+    os.replace(temporary, path)
     try:
-        os.chmod(paths.credentials, 0o600)
+        os.chmod(path, 0o600)
     except OSError:
         pass
 
@@ -273,6 +288,7 @@ def build_local_demo_application(settings: Settings, *, rebuild: bool = False):
             ProtectedEmbeddingAttestor(secrets_value.dp_attestation_key),
             paths.root / "faiss" / "protected_dp_vectors.json",
         ),
+        encrypted_index_directory=paths.root / "he_vectors",
     )
     readiness = BackendReadiness()
     try:

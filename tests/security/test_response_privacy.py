@@ -174,3 +174,18 @@ def test_generation_path_applies_pprg_after_authorized_context_and_before_return
     assert "alice@example.com" not in protected.response
     assert protected.citations == (citation(),)
     assert protected.privacy_operations[-1].operation_type == "test_output_privacy"
+
+
+def test_output_gate_marks_withheld_answers_distinctly(monkeypatch) -> None:
+    from hp_rag.privacy.output import OpenDPOutputPrivacyProvider
+    import opendp.prelude as dp
+
+    class AlwaysWithhold:
+        def __init__(self, prob): self.prob = prob
+        def map(self, d_in): import math; return math.log(self.prob / (1 - self.prob))
+        def __call__(self, value): return False
+
+    monkeypatch.setattr(dp.m, "make_randomized_response_bool", lambda prob: AlwaysWithhold(prob))
+    protected, _ = OpenDPOutputPrivacyProvider().protect_output(result(), PrivacyBudget("operation", "output", 1.0, delta_limit=0.0))
+    assert protected.release_outcome == "withheld_by_privacy_gate"
+    assert protected.citations == () and protected.response == "I don't know."

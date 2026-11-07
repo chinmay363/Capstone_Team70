@@ -28,6 +28,61 @@ class TenSEALCKKSProvider(HomomorphicEncryptionProvider):
         self._context.generate_galois_keys()
         self._context.generate_relin_keys()
 
+    @classmethod
+    def from_secret_context(cls, dimension: int, serialized: bytes) -> "TenSEALCKKSProvider":
+        """Restore a provider from a context saved with ``secret_context_bytes``.
+
+        Galois and relinearization keys are regenerated from the secret key
+        instead of being stored, which keeps the saved context small.
+        """
+        provider = cls.__new__(cls)
+        try:
+            context = ts.context_from(serialized)
+            if not context.has_secret_key():
+                raise ValueError("context has no secret key")
+            context.global_scale = 2**40
+            context.generate_galois_keys()
+            context.generate_relin_keys()
+        except Exception as exc:
+            raise ConfigurationError("Stored CKKS context could not be restored.") from exc
+        if dimension <= 0:
+            raise ConfigurationError("CKKS dimension must be positive.")
+        provider._dimension = dimension
+        provider._context = context
+        return provider
+
+    def secret_context_bytes(self) -> bytes:
+        """Serialize the context with its secret key (caller must protect it)."""
+        return self._context.serialize(save_public_key=True, save_secret_key=True, save_galois_keys=False, save_relin_keys=False)
+
+    def encrypt_serialized(self, values: Sequence[float]) -> bytes:
+        """Encrypt one vector for storage in the encrypted vector index."""
+        return self.encrypt(values).serialize()
+
+    def refine_encrypted(
+        self,
+        query_vector: Sequence[float],
+        encrypted_candidates: Mapping[str, bytes],
+        top_k: int,
+    ) -> tuple[CandidateChunk, ...]:
+        """Score stored candidate ciphertexts against an encrypted query.
+
+        Candidate vectors are never decrypted; only the scalar dot-product
+        result is, inside this key-holding provider.
+        """
+        if top_k <= 0:
+            raise ConfigurationError("CKKS top_k must be positive.")
+        encrypted_query = self.encrypt(query_vector)
+        scores = []
+        for candidate_id, serialized in encrypted_candidates.items():
+            try:
+                candidate = ts.ckks_vector_from(self._context, serialized)
+            except Exception as exc:
+                raise ExternalServiceError("Stored CKKS vector could not be loaded.") from exc
+            score = self.decrypt_score(self.encrypted_dot(encrypted_query, candidate))
+            scores.append(CandidateChunk(candidate_id, score, candidate_id))
+        return tuple(sorted(scores, key=lambda item: item.score, reverse=True)[:top_k])
+
     def encrypt(self, values: Sequence[float]):
         self._validate(values)
         return ts.ckks_vector(self._context, list(values))

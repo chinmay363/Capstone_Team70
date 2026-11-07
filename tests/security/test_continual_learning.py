@@ -202,3 +202,49 @@ def test_deleted_document_can_be_reingested_only_after_complete_protected_proces
     assert versions.is_retrievable("enron", "continual-doc", 2)
     with pytest.raises(ResourceNotFoundError):
         storage.authorization_resource(first.chunk_ids[0])
+
+
+def test_encrypted_vector_index_follows_ingest_supersede_and_delete(tmp_path) -> None:
+    from hp_rag.he import TenSEALCKKSProvider
+    from hp_rag.vector_index import CKKSEncryptedVectorIndex
+
+    continual, principal, credential, storage, _, index, kma, policies, _, deletion_operations, _, _, iam, pep = services(tmp_path)
+    encrypted = CKKSEncryptedVectorIndex(TenSEALCKKSProvider(2), tmp_path / "he")
+    continual._encrypted_index = encrypted  # type: ignore[attr-defined]
+
+    first = continual.ingest("he-v1", document(1, PLAINTEXT_V1), principal.user_id, credential)
+    assert encrypted.indexed_chunk_ids() == first.chunk_ids
+    assert encrypted.vector_id_for(first.chunk_ids[0]) == index.metadata_for(first.chunk_ids[0]).vector_id
+
+    second = continual.ingest("he-v2", document(2, PLAINTEXT_V2), principal.user_id, credential)
+    assert encrypted.indexed_chunk_ids() == second.chunk_ids
+
+    deletion = DeletionService(iam, pep, policies, storage, index, kma, deletion_operations, encrypted_index=encrypted)
+    result = deletion.delete(DeletionRequest("he-delete", principal.user_id, "enron", "continual-doc", "retention request"), credential)
+    assert encrypted.indexed_chunk_ids() == ()
+    assert deletion.verify(result.request_id).checks["he_reference_removed"] is True
+    assert not list((tmp_path / "he").glob("*.ckks"))
+
+
+def test_upload_the_uploader_cannot_read_is_rejected_without_leaving_stuck_state(tmp_path) -> None:
+    continual, principal, credential, _, repository, _, _, _, versions, _, _, _, _, _ = services(tmp_path)
+    blocked = Document("enron", "legal-001", "local", PLAINTEXT_V1, security_metadata={"allowed_departments": "legal"})
+
+    with pytest.raises(ConfigurationError, match="Upload rejected.*department"):
+        continual.ingest("legal-attempt-1", blocked, principal.user_id, credential)
+    assert versions.get("enron", "legal-001") is None
+    assert continual._operations.get("legal-attempt-1") is None  # type: ignore[attr-defined]
+
+    fixed = Document("enron", "legal-001", "local", PLAINTEXT_V1, security_metadata={"allowed_departments": "Research"})
+    assert continual.ingest("legal-attempt-2", fixed, principal.user_id, credential).status == "active"
+
+
+def test_unknown_label_is_rejected_as_a_validation_error(tmp_path) -> None:
+    continual, principal, credential, *_ = services(tmp_path)
+    continual._ingestion._policy_assigner._configuration = PolicyAssignmentConfiguration(  # type: ignore[attr-defined]
+        clearance_by_sensitivity={level: ClearanceLevel.L1 for level in SensitivityLevel},
+        allowed_roles=frozenset({"researcher"}), allowed_departments=frozenset({"research"}),
+        purpose="research", retention_policy="r", known_labels=frozenset({"legal"}),
+    )
+    with pytest.raises(ConfigurationError, match="Unknown accessibility label"):
+        continual.ingest("label-attempt", Document("enron", "x", "local", PLAINTEXT_V1, security_metadata={"security_labels": "secret"}), principal.user_id, credential)

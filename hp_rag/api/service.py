@@ -27,6 +27,10 @@ class LoginProvider(ABC):
     def authenticate_login(self, user_id: str, password: str) -> str:
         """Return the verified user ID or raise; never return a frontend token."""
 
+    def set_password(self, user_id: str, password: str) -> None:
+        """Store a new login secret for ``user_id``; providers may not support it."""
+        raise ConfigurationError("This login provider cannot set passwords.")
+
 
 class AuditReader(ABC):
     """Optional audit access adapter which must enforce AuditAccessService."""
@@ -109,7 +113,8 @@ class FrontendApiService:
             "response": result.response,
             "model": result.model_identifier,
             "citations": [self._citation(value) for value in result.citations],
-            "privacy_release": bool(result.response and result.response != "I don't know."),
+            "privacy_release": result.release_outcome == "released" and bool(result.response),
+            "release_outcome": result.release_outcome,
         }
 
     def list_documents(self, credential: str, dataset: str, request_id: str | None = None) -> list[dict[str, object]]:
@@ -169,9 +174,16 @@ class FrontendApiService:
     def upsert_user(self, credential: str, dataset: str, payload: dict[str, object]) -> dict[str, object]:
         request_id = self._optional_text(payload, "request_id", 128) or str(uuid4())
         self._authorize_admin(credential, dataset, "user_update", request_id)
+        user_id = self._required_text(payload, "user_id", 1, 128)
+        password = self._password(payload)
+        exists = any(item.user_id == user_id for item in self._users.list())
+        if not exists and password is None and self._login_provider is not None:
+            raise ConfigurationError("A password of at least 12 characters is required for a new user.")
+        if password is not None and self._login_provider is None:
+            raise ConfigurationError("Passwords cannot be set because no login provider is configured.")
         role = self._required_text(payload, "role", 1, 64)
         user = User(
-            self._required_text(payload, "user_id", 1, 128), Role(role),
+            user_id, Role(role),
             self._required_text(payload, "department", 1, 128),
             ClearanceLevel[self._required_text(payload, "clearance_level", 2, 2)],
             frozenset(self._string_sequence(payload.get("dataset_scope", []))),
@@ -180,8 +192,21 @@ class FrontendApiService:
             attributes=(UserAttribute("access_labels", tuple(sorted({item.lower() for item in self._string_sequence(payload.get("access_labels", []), "access_labels", allow_empty=True)}))),),
         )
         self._users.put(user)
+        if password is not None:
+            # The secret goes straight to the provider's one-way verifier store
+            # and is never echoed, logged, or kept on the User record.
+            self._login_provider.set_password(user.user_id, password)
         self._record_admin(user.user_id, dataset, "user_update", request_id)
         return self._public_user(user)
+
+    @staticmethod
+    def _password(payload: dict[str, object]) -> str | None:
+        value = payload.get("password")
+        if value is None or value == "":
+            return None
+        if not isinstance(value, str) or not 12 <= len(value) <= 1024:
+            raise ConfigurationError("Passwords must contain between 12 and 1024 characters.")
+        return value
 
     def policy_summaries(self, credential: str, dataset: str, request_id: str | None = None) -> list[dict[str, object]]:
         self._authorize_admin(credential, dataset, "policy_list", request_id)

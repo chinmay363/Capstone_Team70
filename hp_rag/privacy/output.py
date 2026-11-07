@@ -49,7 +49,7 @@ class OpenDPOutputPrivacyProvider(DifferentialPrivacyProvider):
         )
         if release:
             return result, operation
-        return replace(result, response=self._abstention, citations=()), operation
+        return replace(result, response=self._abstention, citations=(), release_outcome="withheld_by_privacy_gate"), operation
 
     def protect_embedding(self, embedding, budget, parameters=None):
         raise ConfigurationError("Output DP provider does not protect embeddings.")

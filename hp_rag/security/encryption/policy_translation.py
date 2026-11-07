@@ -58,9 +58,12 @@ class CPABEPolicyTranslator:
             raise EncryptionError("Authorization capability contains an invalid clearance level.")
         return int(value[1])
 
-    @staticmethod
-    def _attribute(prefix: str, value: str) -> str:
-        normalized = re.sub(r"[^A-Za-z0-9_]", "_", value.strip())
+    _case_insensitive = frozenset({"role", "department", "label"})
+
+    @classmethod
+    def _attribute(cls, prefix: str, value: str) -> str:
+        value = value.strip().lower() if prefix in cls._case_insensitive else value.strip()
+        normalized = re.sub(r"[^A-Za-z0-9_]", "_", value)
         if not normalized:
             raise EncryptionError("CP-ABE attributes must not be empty.")
         return f"{prefix}_{normalized}"

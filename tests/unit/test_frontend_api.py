@@ -145,3 +145,56 @@ def test_admin_document_add_and_delete_notify_corpus_change_listener() -> None:
     value.delete_document("valid-token", "enron", "doc-9", "cleanup")
 
     assert changes == ["changed", "changed"]
+
+
+def test_query_reports_why_an_answer_was_not_released() -> None:
+    value, runtime = service()
+    runtime.generation = SimpleNamespace(generate=lambda request, credential, vector: GenerationResult(
+        request.request_id, "I don't know.", "model", release_outcome="withheld_by_privacy_gate"))
+    result = value.query("valid-token", {"question": "q", "dataset": "enron", "purpose": "research"})
+    assert result["release_outcome"] == "withheld_by_privacy_gate" and result["privacy_release"] is False
+
+
+class RecordingLoginProvider(FakeLoginProvider):
+    def __init__(self):
+        self.passwords = {}
+
+    def set_password(self, user_id, password):
+        self.passwords[user_id] = password
+
+
+def _user_payload(user_id="new-analyst", **extra):
+    payload = {"dataset": "enron", "user_id": user_id, "role": "researcher", "department": "research", "clearance_level": "L2",
+               "purpose": "research", "status": "active", "dataset_scope": ["enron"], "access_labels": ["Legal"]}
+    payload.update(extra)
+    return payload
+
+
+def test_admin_creating_a_user_sets_a_password_that_is_never_echoed() -> None:
+    import pytest
+    from hp_rag.exceptions import ConfigurationError
+
+    value, _ = service(user("admin"))
+    value._login_provider = login = RecordingLoginProvider()
+
+    with pytest.raises(ConfigurationError):
+        value.upsert_user("valid-token", "enron", _user_payload())
+    with pytest.raises(ConfigurationError):
+        value.upsert_user("valid-token", "enron", _user_payload(password="short"))
+
+    result = value.upsert_user("valid-token", "enron", _user_payload(password="a-long-enough-password"))
+
+    assert login.passwords == {"new-analyst": "a-long-enough-password"}
+    assert "a-long-enough-password" not in repr(result)
+    assert result["access_labels"] == ["legal"]
+
+
+def test_admin_can_edit_an_existing_user_without_changing_the_password() -> None:
+    value, _ = service(user("admin"))
+    value._login_provider = login = RecordingLoginProvider()
+
+    result = value.upsert_user("valid-token", "enron", _user_payload("frontend-user", role="admin", clearance_level="L4", access_labels=["legal", "pii"]))
+
+    assert login.passwords == {}
+    assert result["clearance_level"] == "L4" and result["access_labels"] == ["legal", "pii"]
+    assert value._users.get("frontend-user").clearance_level == ClearanceLevel.L4

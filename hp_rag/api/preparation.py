@@ -125,6 +125,7 @@ class ProtectedCorpusBootstrapper:
         if existing is not None and not rebuild:
             self._validate_compatible(existing, expected)
             self._validate_runtime_state(existing, runtime)
+            self._synchronize_encrypted_index(runtime)
             self._rehydrate_lexical_index(adapter.dataset_name, runtime, credential)
             return existing
         if existing is None and not rebuild and self._has_existing_dataset_state(adapter.dataset_name, runtime):
@@ -142,10 +143,27 @@ class ProtectedCorpusBootstrapper:
         index_ids = tuple(sorted(runtime.index.indexed_chunk_ids()))
         if chunk_ids != index_ids:
             raise ExternalServiceError("Protected FAISS persistence does not match encrypted corpus metadata.")
+        self._synchronize_encrypted_index(runtime)
         manifest = replace(expected, chunk_count=len(chunk_ids), chunk_ids_sha256=self._ids_hash(chunk_ids), prepared_at_utc=datetime.now(timezone.utc).isoformat())
         manifest.write(self._manifest_path)
         self._rehydrate_lexical_index(adapter.dataset_name, runtime, credential)
         return manifest
+
+    @staticmethod
+    def _synchronize_encrypted_index(runtime: Any) -> int:
+        """Backfill/prune the CKKS Encrypted Vector Index so it mirrors FAISS.
+
+        Corpora prepared before the encrypted index existed are upgraded in
+        place from the stored DP vectors, without re-embedding or a rebuild.
+        """
+        encrypted_index = getattr(runtime, "encrypted_index", None)
+        if encrypted_index is None:
+            return 0
+        from hp_rag.retrieval.vector_index.encrypted_index import synchronize_encrypted_index
+        written = synchronize_encrypted_index(runtime.index, encrypted_index)
+        if tuple(sorted(encrypted_index.indexed_chunk_ids())) != tuple(sorted(runtime.index.indexed_chunk_ids())):
+            raise ExternalServiceError("Encrypted vector index does not match the protected FAISS index.")
+        return written
 
     @staticmethod
     def _rehydrate_lexical_index(dataset: str, runtime: Any, credential: str) -> int:
