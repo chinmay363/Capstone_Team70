@@ -1,6 +1,12 @@
 # Test Status
 
-Last local run: 2026-08-30 (full suite). **Not yet re-run since the
+Latest run: 2026-11-07, Linux/Python 3.13, full suite including the
+2026-09-01 fixes and the admin-change manifest refresh: **241 passed, 8 skipped**
+(skips are the opt-in MinIO, Ollama and OpenABE integration tests). The
+baseline tests also need `langchain-ollama`, `sentence-transformers` and
+`datasketch` from `baselines/enron/requirements.txt`.
+
+Previous run: Last local run: 2026-08-30 (full suite). **Not yet re-run since the
 2026-09-01 Phase 21 stagewise fixes** (embedding truncation, reporting glob,
 DP budget sizing, per-item IAM credential re-issuance, configurable DP
 epsilon -- see CHANGELOG.md/IMPLEMENTATION_STATUS.md 2026-09-01 entries).

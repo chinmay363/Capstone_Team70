@@ -90,3 +90,109 @@ def test_readiness_rejects_queries_until_marked_ready() -> None:
         readiness.require_ready()
     readiness.ready()
     readiness.require_ready()
+
+
+def _admin_add(runtime, document_id: str) -> None:
+    runtime.continual_learning.ingest("admin-request", Document("enron", document_id, "local-demo", "admin content"), "demo-admin", "credential")
+
+
+def test_admin_added_document_without_manifest_refresh_blocks_next_start(tmp_path: Path) -> None:
+    runtime = _runtime(); _prepare(tmp_path, runtime)
+    _admin_add(runtime, "admin-doc")
+    with pytest.raises(ConfigurationError, match="does not match its manifest"):
+        _prepare(tmp_path, runtime)
+
+
+def test_recorded_admin_add_and_delete_allow_next_start_to_reuse_corpus(tmp_path: Path) -> None:
+    runtime = _runtime(); _prepare(tmp_path, runtime)
+    bootstrapper = ProtectedCorpusBootstrapper(tmp_path / "manifest.json", chunk_size_words=120, chunk_overlap_words=20)
+    _admin_add(runtime, "admin-doc")
+    assert bootstrapper.record_corpus_change(runtime).chunk_count == 3
+    runtime.storage.records[:] = [item for item in runtime.storage.records if item.document_id != "one"]
+    runtime.index.ids[:] = [item for item in runtime.index.ids if not item.startswith("one:")]
+    assert bootstrapper.record_corpus_change(runtime).chunk_count == 2
+    runtime.continual_learning.calls.clear()
+    manifest = _prepare(tmp_path, runtime)
+    assert manifest.chunk_count == 2 and runtime.continual_learning.calls == []
+
+
+def test_corpus_change_refuses_to_record_storage_and_index_divergence(tmp_path: Path) -> None:
+    runtime = _runtime(); _prepare(tmp_path, runtime)
+    bootstrapper = ProtectedCorpusBootstrapper(tmp_path / "manifest.json", chunk_size_words=120, chunk_overlap_words=20)
+    before = (tmp_path / "manifest.json").read_text(encoding="utf-8")
+    runtime.index.ids.append("orphan:v1:chunk:0")
+    with pytest.raises(ExternalServiceError):
+        bootstrapper.record_corpus_change(runtime)
+    assert (tmp_path / "manifest.json").read_text(encoding="utf-8") == before
+
+
+def test_rebuild_keeps_admin_added_documents_and_next_start_reuses(tmp_path: Path) -> None:
+    runtime = _runtime(); _prepare(tmp_path, runtime)
+    _admin_add(runtime, "admin-doc")
+    manifest = _prepare(tmp_path, runtime, rebuild=True)
+    assert manifest.chunk_count == 3
+    runtime.continual_learning.calls.clear()
+    assert _prepare(tmp_path, runtime).chunk_count == 3
+    assert runtime.continual_learning.calls == []
+
+
+def _runtime_with_lexical_index():
+    from hp_rag.core.models import LifecycleStatus
+    from hp_rag.retrieval.lexical import BM25LexicalIndex
+
+    runtime = _runtime()
+    contents: dict[str, str] = {}
+    original_ingest = runtime.continual_learning.ingest
+
+    def ingest(request_id, document, actor, credential):
+        result = original_ingest(request_id, document, actor, credential)
+        for record in runtime.storage.records:
+            record.lifecycle_status = LifecycleStatus.ACTIVE
+        contents[result.chunk_ids[0]] = document.content
+        return result
+
+    authorized: list[str] = []
+    runtime.continual_learning.ingest = ingest
+    runtime.lexical_index = BM25LexicalIndex()
+    runtime.iam = SimpleNamespace(authenticate=lambda credential: SimpleNamespace(user_id="demo-admin", purpose="research"))
+    runtime.policies = SimpleNamespace(get=lambda policy_id: f"policy-for:{policy_id}")
+    runtime.pep = SimpleNamespace(authorize=lambda user, resource, attributes, policy: authorized.append(resource.chunk_id) or f"grant:{resource.chunk_id}")
+
+    def resource(chunk_id):
+        return SimpleNamespace(chunk_id=chunk_id, access_policy_id=f"policy:{chunk_id}")
+
+    def decrypt(chunk_id, grant):
+        assert grant == f"grant:{chunk_id}"
+        record = next(item for item in runtime.storage.records if item.chunk_id == chunk_id)
+        return SimpleNamespace(
+            dataset=record.dataset, document_id=record.document_id, chunk_id=chunk_id,
+            content=contents[chunk_id], lifecycle_status=LifecycleStatus.ACTIVE, descriptive_metadata={},
+        )
+
+    runtime.storage.authorization_resource = resource
+    runtime.storage.decrypt_authorized = decrypt
+    return runtime, authorized
+
+
+def test_reused_corpus_rebuilds_bm25_through_authorized_decryption(tmp_path: Path) -> None:
+    from hp_rag.retrieval.lexical import BM25LexicalIndex
+
+    runtime, authorized = _runtime_with_lexical_index()
+    _prepare(tmp_path, runtime)
+    runtime.lexical_index = BM25LexicalIndex()  # simulates a backend restart
+    authorized.clear()
+
+    _prepare(tmp_path, runtime)
+
+    assert sorted(authorized) == ["one:v1:chunk:0", "two:v1:chunk:0"]
+    assert all(runtime.lexical_index.metadata_for(chunk_id) is not None for chunk_id in authorized)
+    assert runtime.lexical_index.search("content", 5)
+
+
+def test_bm25_rebuild_skips_chunks_already_indexed(tmp_path: Path) -> None:
+    runtime, authorized = _runtime_with_lexical_index()
+    _prepare(tmp_path, runtime)
+    assert len(authorized) == 2  # the fake ingestion leaves BM25 empty, so preparation fills it
+    authorized.clear()
+    _prepare(tmp_path, runtime)
+    assert authorized == []

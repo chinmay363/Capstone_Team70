@@ -16,7 +16,7 @@ import hmac
 import json
 import os
 import secrets
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Mapping
 from urllib import error, request
@@ -34,7 +34,7 @@ from hp_rag.classification import (
 )
 from hp_rag.orchestration.composition import ProtectedRuntimeFactory, RuntimeSecrets
 from hp_rag.config import Settings
-from hp_rag.domain.models import ClearanceLevel, DocumentChunk, Policy, PolicyRule, PrivacyLevel, Role, SensitivityLevel, User
+from hp_rag.domain.models import ClearanceLevel, DocumentChunk, Policy, PolicyRule, PrivacyLevel, Role, SensitivityLevel, User, UserAttribute
 from hp_rag.encryption import OpenABECommandProvider
 from hp_rag.exceptions import AuthenticationError, ConfigurationError, ExternalServiceError
 from hp_rag.identity import FileUserRepository, UserRepository
@@ -46,6 +46,15 @@ from hp_rag.vector_index import FaissProtectedVectorIndex
 
 
 _LOCAL_DEMO_FLAG = "HP_RAG_LOCAL_DEMO"
+# Accessibility labels the local demo understands. A document label outside
+# this set is rejected at ingestion; demo-admin holds all of them so it can
+# manage and re-index every chunk.
+DEMO_ACCESS_LABELS = frozenset({"finance", "legal", "hr", "executive", "pii"})
+_DEMO_USER_LABELS = {
+    "demo-admin": DEMO_ACCESS_LABELS,
+    "demo-researcher": frozenset({"finance", "pii"}),
+    "demo-restricted": frozenset(),
+}
 _PASSWORD_ITERATIONS = 600_000
 _SECRET_NAMES = (
     "iam_signing_key",
@@ -248,6 +257,7 @@ def build_local_demo_application(settings: Settings, *, rebuild: bool = False):
     users = FileUserRepository(paths.users)
     if not users.list() or not paths.credentials.exists():
         raise ConfigurationError("Local demo users are missing; run 'python -m hp_rag.api bootstrap-users'.")
+    _ensure_demo_user_labels(users)
     _validate_required_runtime_settings(settings)
     minio_client = _real_minio_client(settings)
     _ensure_minio_bucket(minio_client, settings.minio_bucket or "")
@@ -282,7 +292,8 @@ def build_local_demo_application(settings: Settings, *, rebuild: bool = False):
     audit_access = AuditAccessService(
         runtime.iam, runtime.pep, AuditIntegrityService(FileAuditRepository(settings.audit_log_path)), runtime.observability,
     )
-    return FrontendHttpApplication(FrontendApiService(runtime, users, LocalPasswordLoginProvider(users, paths.credentials), LocalAuditReader(audit_access), readiness))
+    return FrontendHttpApplication(FrontendApiService(runtime, users, LocalPasswordLoginProvider(users, paths.credentials), LocalAuditReader(audit_access), readiness,
+        corpus_change_listener=lambda: bootstrapper.record_corpus_change(runtime)))
 
 
 def _configured_dataset_adapter(settings: Settings):
@@ -366,16 +377,32 @@ def _local_demo_ingestion() -> DocumentIngestionService:
         clearance_by_sensitivity={SensitivityLevel.LOW: ClearanceLevel.L1, SensitivityLevel.MEDIUM: ClearanceLevel.L2, SensitivityLevel.HIGH: ClearanceLevel.L3},
         allowed_roles=frozenset({"admin", "researcher"}), allowed_departments=frozenset({"research"}),
         purpose="research", retention_policy="local-demo",
+        known_labels=DEMO_ACCESS_LABELS, pii_label="pii",
     ))
     return DocumentIngestionService(TextChunker(ChunkingConfiguration(120, 20)), classifier, assigner)
 
 
 def _demo_users(dataset: str) -> tuple[User, ...]:
     return (
-        User("demo-admin", Role("admin", "Local development administrator"), "research", ClearanceLevel.L4, frozenset({dataset}), "research", "active"),
-        User("demo-researcher", Role("researcher", "Authorized local researcher"), "research", ClearanceLevel.L3, frozenset({dataset}), "research", "active"),
-        User("demo-restricted", Role("restricted", "Deliberately restricted local identity"), "external", ClearanceLevel.L0, frozenset({dataset}), "research", "active"),
+        User("demo-admin", Role("admin", "Local development administrator"), "research", ClearanceLevel.L4, frozenset({dataset}), "research", "active", _label_attributes("demo-admin")),
+        User("demo-researcher", Role("researcher", "Authorized local researcher"), "research", ClearanceLevel.L3, frozenset({dataset}), "research", "active", _label_attributes("demo-researcher")),
+        User("demo-restricted", Role("restricted", "Deliberately restricted local identity"), "external", ClearanceLevel.L0, frozenset({dataset}), "research", "active", _label_attributes("demo-restricted")),
     )
+
+
+def _label_attributes(user_id: str) -> tuple[UserAttribute, ...]:
+    return (UserAttribute("access_labels", tuple(sorted(_DEMO_USER_LABELS[user_id]))),)
+
+
+def _ensure_demo_user_labels(users: UserRepository) -> None:
+    """Give demo users created before labels existed their default labels.
+
+    Users that already carry an ``access_labels`` attribute are left alone,
+    so labels an admin changed are kept.
+    """
+    for user in users.list():
+        if user.user_id in _DEMO_USER_LABELS and not any(item.name == "access_labels" for item in user.attributes):
+            users.put(replace(user, attributes=user.attributes + _label_attributes(user.user_id)))
 
 
 def _prompt_password(user_id: str) -> str:

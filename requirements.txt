@@ -4,5 +4,15 @@ faiss-cpu>=1.15,<1.16
 opendp>=0.15,<0.16
 tenseal>=0.3,<0.4
 minio>=7,<8
+rank-bm25>=0.2,<0.3
 pytest>=8,<10
 pytest-cov>=7,<8
+
+# Optional, feature-gated dependencies (lazy-imported; only needed if you enable
+# the corresponding feature). Not required for the default local demo.
+# pypdf>=5,<6                    # FinanceBench PDF ingestion (HP_RAG_FINANCEBENCH_SOURCE_MODE=pdf)
+# sentence-transformers>=3,<4    # Cross-encoder reranking (HP_RAG_RERANKING_ENABLED=true)
+
+# The full test suite also imports the plaintext baselines (tests/evaluation),
+# which need torch, sentence-transformers, langchain-ollama and datasketch.
+# Install them separately with: pip install -r baselines/enron/requirements.txt

@@ -61,8 +61,11 @@ def test_cpabe_translation_covers_optional_constraints_and_invalid_attributes() 
         required_clearance=ClearanceLevel.L2, purpose="research & review",
     )
 
-    assert translator.expression_for(chunk) == "dataset_enron and (role_admin or role_researcher) and department_research and clearance_L2 and purpose_research___review"
-    assert translator.expression_for(replace(chunk, allowed_roles=frozenset(), allowed_departments=frozenset(), required_clearance=None, purpose=None)) == "dataset_enron"
+    assert translator.expression_for(chunk) == "dataset_enron and (role_admin or role_researcher) and department_research and clearance_L2 and purpose_research___review and version_1 and lifecycle_active"
+    assert translator.expression_for(replace(chunk, allowed_roles=frozenset(), allowed_departments=frozenset(), required_clearance=None, purpose=None)) == "dataset_enron and version_1 and lifecycle_active"
+    assert translator.expression_for(replace(chunk, access_labels=frozenset({"pii", "finance"}), version=3)).endswith(
+        "purpose_research___review and label_finance and label_pii and version_3 and lifecycle_active"
+    )
     assert translator.attributes_for(_grant())[-3:] == ("clearance_L0", "clearance_L1", "clearance_L2")
     with pytest.raises(EncryptionError):
         translator.expression_for(replace(chunk, access_policy_id=None))
@@ -154,3 +157,13 @@ def test_policy_information_point_rejects_inactive_missing_and_mismatched_inputs
         pip.collect(_user(), _resource(), {"purpose": "research"}, policy)
     with pytest.raises(PolicyEvaluationError):
         pip.collect(_user(), _resource(), _request(dataset="other"), policy)
+
+
+def test_cpabe_user_attributes_carry_grant_labels_version_and_lifecycle() -> None:
+    now = datetime.now(timezone.utc)
+    grant = AuthorizationGrant(
+        "user", "doc:0", "policy", "researcher", "research", "L1", "enron", "research", now, now + timedelta(minutes=1), "signature",
+        access_labels=("finance", "pii"), resource_version=3, resource_lifecycle="active",
+    )
+    attributes = CPABEPolicyTranslator().attributes_for(grant)
+    assert attributes[-4:] == ("label_finance", "label_pii", "version_3", "lifecycle_active")

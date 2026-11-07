@@ -57,6 +57,7 @@ class ProtectedChunkMetadata:
     version: int
     descriptive_metadata: Mapping[str, str] = field(default_factory=dict)
     source_security_metadata: Mapping[str, str] = field(default_factory=dict)
+    access_labels: frozenset[str] = field(default_factory=frozenset)
 
     @classmethod
     def from_chunk(cls, chunk: DocumentChunk, key_id: str, key_version: int) -> "ProtectedChunkMetadata":
@@ -78,6 +79,7 @@ class ProtectedChunkMetadata:
             version=chunk.version,
             descriptive_metadata=dict(chunk.descriptive_metadata),
             source_security_metadata=dict(chunk.source_security_metadata),
+            access_labels=frozenset(chunk.access_labels),
         )
 
     def restore(self, content: str) -> DocumentChunk:
@@ -100,6 +102,7 @@ class ProtectedChunkMetadata:
             version=self.version,
             descriptive_metadata=dict(self.descriptive_metadata),
             source_security_metadata=dict(self.source_security_metadata),
+            access_labels=frozenset(self.access_labels),
         )
 
 
@@ -258,6 +261,7 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
                 "version": metadata.version,
                 "descriptive_metadata": dict(metadata.descriptive_metadata),
                 "source_security_metadata": dict(metadata.source_security_metadata),
+                "access_labels": sorted(metadata.access_labels),
             },
             "nonce": base64.b64encode(record.nonce).decode("ascii"),
             "ciphertext": base64.b64encode(record.ciphertext).decode("ascii"),
@@ -314,6 +318,7 @@ class FileEncryptedChunkRepository(EncryptedChunkRepository):
             version=int(data["version"]),
             descriptive_metadata=FileEncryptedChunkRepository._string_mapping(data.get("descriptive_metadata", {})),
             source_security_metadata=FileEncryptedChunkRepository._string_mapping(data.get("source_security_metadata", {})),
+            access_labels=frozenset(str(item) for item in data.get("access_labels", ())),
         )
         return EncryptedChunkRecord(
             metadata=metadata,

@@ -60,6 +60,8 @@ class RuleBasedPolicyEngine(PolicyEngine):
             return "User role is not allowed for the resource."
         if resource.allowed_departments and user.department not in resource.allowed_departments:
             return "User department is not allowed for the resource."
+        if resource.access_labels and not resource.access_labels <= user.access_labels:
+            return "User does not hold every accessibility label on the resource."
         if resource.purpose and request["purpose"] != resource.purpose:
             return "Request purpose is not allowed for the resource."
         if user.purpose and request["purpose"] != user.purpose:

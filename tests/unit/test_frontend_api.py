@@ -129,3 +129,19 @@ def test_admin_document_status_serializer_never_exposes_policy_or_key_metadata()
     assert documents == [{"document_id": "doc-1", "dataset": "enron", "version": 2, "lifecycle": "active", "chunk_count": 1}]
     assert "internal-policy" not in repr(documents)
     assert "secret-key" not in repr(documents)
+
+
+def test_admin_document_add_and_delete_notify_corpus_change_listener() -> None:
+    principal = user("admin")
+    _, runtime = service(principal)
+    runtime.continual_learning = SimpleNamespace(ingest=lambda request_id, document, user_id, credential: SimpleNamespace(
+        request_id=request_id, document_id=document.document_id, version=document.version, status="active", chunk_ids=("c",)))
+    runtime.deletion = SimpleNamespace(delete=lambda request, credential: SimpleNamespace(
+        request_id=request.request_id, document_id=request.document_id, deleted_chunk_ids=("c",)))
+    changes = []
+    value = FrontendApiService(runtime, FakeUsers((principal,)), corpus_change_listener=lambda: changes.append("changed"))
+
+    value.ingest_document("valid-token", {"dataset": "enron", "document_id": "doc-9", "source_reference": "local-demo", "content": "text"})
+    value.delete_document("valid-token", "enron", "doc-9", "cleanup")
+
+    assert changes == ["changed", "changed"]

@@ -24,6 +24,11 @@ class CPABEPolicyTranslator:
             requirements.append(self._attribute("clearance", chunk.required_clearance.name))
         if chunk.purpose:
             requirements.append(self._attribute("purpose", chunk.purpose))
+        requirements.extend(self._attribute("label", label) for label in sorted(chunk.access_labels))
+        # Version and lifecycle bind the envelope to one active document
+        # version: a key issued for another version, or after deletion, fails.
+        requirements.append(self._attribute("version", str(chunk.version)))
+        requirements.append(self._attribute("lifecycle", chunk.lifecycle_status.value))
         return " and ".join(requirements)
 
     def attributes_for(self, grant: AuthorizationGrant) -> tuple[str, ...]:
@@ -35,6 +40,11 @@ class CPABEPolicyTranslator:
         ]
         clearance_number = self._clearance_number(grant.clearance_level)
         attributes.extend(self._attribute("clearance", f"L{level}") for level in range(clearance_number + 1))
+        attributes.extend(self._attribute("label", label) for label in sorted(grant.access_labels))
+        if grant.resource_version > 0:
+            attributes.append(self._attribute("version", str(grant.resource_version)))
+        if grant.resource_lifecycle:
+            attributes.append(self._attribute("lifecycle", grant.resource_lifecycle))
         return tuple(attributes)
 
     @classmethod

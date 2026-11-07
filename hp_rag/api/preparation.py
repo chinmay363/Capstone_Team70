@@ -93,6 +93,28 @@ class ProtectedCorpusBootstrapper:
     def __init__(self, manifest_path: Path, *, chunk_size_words: int, chunk_overlap_words: int) -> None:
         self._manifest_path = manifest_path
         self._chunking = {"chunk_size_words": chunk_size_words, "chunk_overlap_words": chunk_overlap_words}
+        self._lock = RLock()
+
+    def record_corpus_change(self, runtime: Any) -> PreparationManifest | None:
+        """Refresh the manifest's chunk inventory after an authorized admin add/update/delete.
+
+        Admin document operations legitimately change the encrypted corpus and
+        protected FAISS index after preparation. Without this refresh the next
+        ``serve`` would see a chunk inventory that no longer matches the stored
+        hash and refuse to start. Only the chunk count and chunk-ID hash change;
+        the source-corpus fingerprint and runtime configuration stay as prepared,
+        and encrypted storage must still agree with the FAISS index.
+        """
+        with self._lock:
+            existing = PreparationManifest.load(self._manifest_path)
+            if existing is None:
+                return None
+            chunk_ids = tuple(sorted(item.chunk_id for item in runtime.storage.list_metadata() if item.dataset == existing.dataset))
+            if tuple(sorted(runtime.index.indexed_chunk_ids())) != chunk_ids:
+                raise ExternalServiceError("Protected FAISS index does not match encrypted corpus metadata after a document change.")
+            updated = replace(existing, chunk_count=len(chunk_ids), chunk_ids_sha256=self._ids_hash(chunk_ids))
+            updated.write(self._manifest_path)
+            return updated
 
     def prepare(self, adapter: Any, runtime: Any, actor_id: str, credential: str, *, embedding_model: str, embedding_dimension: int, dp_configuration_id: str, rebuild: bool = False) -> PreparationManifest:
         fingerprint, document_count = self._corpus_fingerprint(adapter.iter_documents())
@@ -103,6 +125,7 @@ class ProtectedCorpusBootstrapper:
         if existing is not None and not rebuild:
             self._validate_compatible(existing, expected)
             self._validate_runtime_state(existing, runtime)
+            self._rehydrate_lexical_index(adapter.dataset_name, runtime, credential)
             return existing
         if existing is None and not rebuild and self._has_existing_dataset_state(adapter.dataset_name, runtime):
             raise ConfigurationError("Protected corpus state exists without a preparation manifest; run serve --rebuild after verifying the configured dataset.")
@@ -110,14 +133,52 @@ class ProtectedCorpusBootstrapper:
         result = DatasetIngestionRunner().ingest(prepared_adapter, runtime.continual_learning, actor_id, credential)
         metadata = tuple(item for item in runtime.storage.list_metadata() if item.dataset == adapter.dataset_name)
         chunk_ids = tuple(sorted(item.chunk_id for item in metadata))
-        if len(chunk_ids) != result.chunk_count:
+        # Documents added through the admin API are not part of the source
+        # corpus, so they survive a rebuild untouched. Every ingested source
+        # document must be stored, but the stored inventory may be larger.
+        stored_documents = {item.document_id for item in metadata}
+        if len(chunk_ids) < result.chunk_count or not set(result.document_ids) <= stored_documents:
             raise ExternalServiceError("Protected corpus preparation did not persist the expected encrypted chunk metadata.")
         index_ids = tuple(sorted(runtime.index.indexed_chunk_ids()))
         if chunk_ids != index_ids:
             raise ExternalServiceError("Protected FAISS persistence does not match encrypted corpus metadata.")
-        manifest = replace(expected, chunk_count=result.chunk_count, chunk_ids_sha256=self._ids_hash(chunk_ids), prepared_at_utc=datetime.now(timezone.utc).isoformat())
+        manifest = replace(expected, chunk_count=len(chunk_ids), chunk_ids_sha256=self._ids_hash(chunk_ids), prepared_at_utc=datetime.now(timezone.utc).isoformat())
         manifest.write(self._manifest_path)
+        self._rehydrate_lexical_index(adapter.dataset_name, runtime, credential)
         return manifest
+
+    @staticmethod
+    def _rehydrate_lexical_index(dataset: str, runtime: Any, credential: str) -> int:
+        """Rebuild the in-memory BM25 branch when an existing corpus is reused.
+
+        BM25 tokens are deliberately never persisted, so a restarted backend
+        starts with an empty lexical index. Every chunk not already indexed is
+        re-read through the normal authorization path (IAM, PEP grant, KMA and
+        CP-ABE decryption) and tokenized in memory only. Plaintext is never
+        written anywhere. Any authorization or decryption failure aborts the
+        start rather than serving a silently degraded lexical branch.
+        """
+        lexical_index = getattr(runtime, "lexical_index", None)
+        if lexical_index is None:
+            return 0
+        from hp_rag.core.models import LifecycleStatus
+        pending = [
+            item for item in runtime.storage.list_metadata()
+            if item.dataset == dataset and item.lifecycle_status is LifecycleStatus.ACTIVE
+            and lexical_index.metadata_for(item.chunk_id) is None
+        ]
+        if not pending:
+            return 0
+        user = runtime.iam.authenticate(credential)
+        for item in pending:
+            resource = runtime.storage.authorization_resource(item.chunk_id)
+            policy = runtime.policies.get(resource.access_policy_id) if resource.access_policy_id else None
+            if policy is None:
+                raise ConfigurationError("A protected chunk has no assigned policy; lexical index cannot be rebuilt.")
+            attributes = {"dataset": dataset, "purpose": user.purpose or "", "request_id": f"bm25-rehydrate:{item.chunk_id}"}
+            grant = runtime.pep.authorize(user, resource, attributes, policy)
+            lexical_index.insert(runtime.storage.decrypt_authorized(item.chunk_id, grant))
+        return len(pending)
 
     def _expected(self, dataset: str, fingerprint: str, document_count: int, embedding_model: str, embedding_dimension: int, dp_configuration_id: str) -> PreparationManifest:
         return PreparationManifest(dataset, "normalized_adapter_v1", fingerprint, self._chunking, document_count, 0, "", "ollama", embedding_model, embedding_dimension, dp_configuration_id, "faiss_protected_v1", "")

@@ -95,6 +95,10 @@ class EnronAdapter(DatasetAdapter):
             if root.exists()
             for suffix in ("*.jsonl", "*.json")
             for path in root.rglob(suffix)
+            # Evaluation QA pairs (question/answer/gold_doc_id) live alongside the
+            # document corpus but are not document records; exclude them here so
+            # ingestion does not try to parse them as documents.
+            if not path.name.endswith("_qa.json") and not path.name.endswith("_qa.jsonl")
         }
         return tuple(sorted(paths))
 

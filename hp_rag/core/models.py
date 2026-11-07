@@ -93,6 +93,15 @@ class User:
         result.update({attribute.name: attribute.value for attribute in self.attributes})
         return result
 
+    @property
+    def access_labels(self) -> frozenset[str]:
+        """Accessibility labels granted by IAM through the ``access_labels`` attribute."""
+        for attribute in self.attributes:
+            if attribute.name == "access_labels":
+                value = attribute.value
+                return frozenset((value,) if isinstance(value, str) else value)
+        return frozenset()
+
 
 @dataclass(frozen=True, slots=True)
 class Dataset:
@@ -171,6 +180,8 @@ class DocumentChunk:
     version: int = 1
     descriptive_metadata: Mapping[str, str] = field(default_factory=dict)
     source_security_metadata: Mapping[str, str] = field(default_factory=dict)
+    # Accessibility labels (e.g. "finance", "pii"); a reader must hold all of them.
+    access_labels: frozenset[str] = field(default_factory=frozenset)
 
     def __post_init__(self) -> None:
         if not self.dataset or not self.document_id or not self.chunk_id:

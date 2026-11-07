@@ -28,6 +28,12 @@ class AuthorizationGrant:
     issued_at: datetime
     expires_at: datetime
     signature: str
+    # Resource binding carried into CP-ABE key attributes. Labels are the
+    # user's labels that the resource requires; version and lifecycle are the
+    # resource's state at the moment the PEP allowed access.
+    access_labels: tuple[str, ...] = ()
+    resource_version: int = 0
+    resource_lifecycle: str = ""
 
 
 class AuthorizationGrantIssuer:
@@ -57,12 +63,23 @@ class AuthorizationGrantIssuer:
             "issued_at": issued_at.isoformat(),
             "expires_at": (issued_at + self._ttl).isoformat(),
         }
+        labels = tuple(sorted(resource.access_labels & user.access_labels))
+        binding = {"access_labels": labels, "resource_version": resource.version, "resource_lifecycle": resource.lifecycle_status.value}
         return AuthorizationGrant(
             **{key: value for key, value in unsigned.items() if key not in {"issued_at", "expires_at"}},
             issued_at=issued_at,
             expires_at=issued_at + self._ttl,
-            signature=self._sign(unsigned),
+            signature=self._sign({**unsigned, **self._binding_payload(binding)}),
+            **binding,
         )
+
+    @staticmethod
+    def _binding_payload(binding: dict[str, object]) -> dict[str, str]:
+        return {
+            "access_labels": ",".join(binding["access_labels"]),  # type: ignore[arg-type]
+            "resource_version": str(binding["resource_version"]),
+            "resource_lifecycle": str(binding["resource_lifecycle"]),
+        }
 
     def verify(self, grant: AuthorizationGrant) -> None:
         if grant.expires_at.tzinfo is None or grant.issued_at.tzinfo is None:
@@ -81,6 +98,11 @@ class AuthorizationGrantIssuer:
             "issued_at": grant.issued_at.isoformat(),
             "expires_at": grant.expires_at.isoformat(),
         }
+        payload.update(self._binding_payload({
+            "access_labels": tuple(grant.access_labels),
+            "resource_version": grant.resource_version,
+            "resource_lifecycle": grant.resource_lifecycle,
+        }))
         if not hmac.compare_digest(self._sign(payload), grant.signature):
             raise AuthorizationDeniedError("Authorization capability is invalid.")
 

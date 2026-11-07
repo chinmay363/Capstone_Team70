@@ -4,13 +4,14 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from hp_rag.domain.models import (
     ClearanceLevel, ContextCitation, DeletionRequest, Document, Policy, Role,
-    MetadataPredicate, RetrievalRequest, RetrievalScope, User,
+    MetadataPredicate, RetrievalRequest, RetrievalScope, User, UserAttribute,
 )
 from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, ResourceNotFoundError
 
@@ -62,12 +63,14 @@ class FrontendApiService:
         login_provider: LoginProvider | None = None,
         audit_reader: AuditReader | None = None,
         readiness: Any | None = None,
+        corpus_change_listener: Callable[[], object] | None = None,
     ) -> None:
         self._runtime = runtime
         self._users = users
         self._login_provider = login_provider
         self._audit_reader = audit_reader
         self._readiness = readiness
+        self._corpus_change_listener = corpus_change_listener
 
     def readiness(self) -> dict[str, str | None]:
         """Non-secret backend state used by the frontend before submitting work."""
@@ -127,8 +130,10 @@ class FrontendApiService:
             self._required_text(payload, "content", 1, 200_000),
             metadata=self._string_mapping(payload.get("metadata", {})),
             version=self._positive_int(payload.get("version", 1), "version"),
+            security_metadata=self._security_metadata(payload.get("access")),
         )
         result = self._runtime.continual_learning.ingest(request_id, document, user.user_id, credential)
+        self._corpus_changed()
         return {"request_id": result.request_id, "document_id": result.document_id, "version": result.version, "status": result.status, "chunk_count": len(result.chunk_ids)}
 
     def delete_document(self, credential: str, dataset: str, document_id: str, reason: str, request_id: str | None = None) -> dict[str, object]:
@@ -137,6 +142,7 @@ class FrontendApiService:
         result = self._runtime.deletion.delete(
             DeletionRequest(request_identifier, user.user_id, dataset, document_id, self._required_nonempty(reason, "reason", 512)), credential,
         )
+        self._corpus_changed()
         return {"request_id": result.request_id, "document_id": result.document_id, "status": "deleted", "deleted_chunks": len(result.deleted_chunk_ids)}
 
     def deletion_status(self, credential: str, dataset: str, request_id: str) -> dict[str, object]:
@@ -171,6 +177,7 @@ class FrontendApiService:
             frozenset(self._string_sequence(payload.get("dataset_scope", []))),
             self._required_text(payload, "purpose", 1, 128),
             self._required_text(payload, "status", 1, 32),
+            attributes=(UserAttribute("access_labels", tuple(sorted({item.lower() for item in self._string_sequence(payload.get("access_labels", []), "access_labels", allow_empty=True)}))),),
         )
         self._users.put(user)
         self._record_admin(user.user_id, dataset, "user_update", request_id)
@@ -185,6 +192,12 @@ class FrontendApiService:
         self._authorize_admin(credential, dataset, "key_lifecycle_read", request_id)
         # No identifiers or key material leave the backend.
         return {"active_record_keys": sum(1 for item in self._runtime.storage.list_metadata() if item.dataset == dataset)}
+
+    def _corpus_changed(self) -> None:
+        # Keeps the preparation manifest in step with admin document changes so
+        # the next backend start can reuse the protected corpus.
+        if self._corpus_change_listener is not None:
+            self._corpus_change_listener()
 
     def _authorize_admin(self, credential: str, dataset: str, operation: str, request_id: str | None) -> User:
         user = self._runtime.iam.authenticate(credential)
@@ -205,7 +218,7 @@ class FrontendApiService:
 
     @staticmethod
     def _public_user(user: User) -> dict[str, object]:
-        return {"user_id": user.user_id, "role": user.role.name, "department": user.department, "clearance_level": user.clearance_level.name, "dataset_scope": sorted(user.dataset_scope), "purpose": user.purpose, "status": user.status}
+        return {"user_id": user.user_id, "role": user.role.name, "department": user.department, "clearance_level": user.clearance_level.name, "dataset_scope": sorted(user.dataset_scope), "purpose": user.purpose, "status": user.status, "access_labels": sorted(user.access_labels)}
 
     @staticmethod
     def _citation(value: ContextCitation) -> dict[str, object]:
@@ -269,10 +282,41 @@ class FrontendApiService:
         return value
 
     @staticmethod
-    def _string_sequence(value: object) -> tuple[str, ...]:
+    def _string_sequence(value: object, name: str = "dataset_scope", allow_empty: bool = False) -> tuple[str, ...]:
         if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
-            raise ConfigurationError("dataset_scope must be a list of non-empty strings.")
+            raise ConfigurationError(f"{name} must be a list of non-empty strings.")
+        if not value and not allow_empty and name != "dataset_scope":
+            raise ConfigurationError(f"{name} must not be empty.")
         return tuple(item.strip() for item in value)
+
+    @staticmethod
+    def _security_metadata(value: object) -> dict[str, str]:
+        """Translate admin-supplied access attributes into Document.security_metadata.
+
+        Accepted keys: allowed_roles, allowed_departments, labels (lists of
+        strings) and required_clearance ("L0".."L4"). Policy assignment still
+        applies the classifier floor, so clearance can be raised but not lowered.
+        """
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise ConfigurationError("access must be an object.")
+        unknown = set(value) - {"allowed_roles", "allowed_departments", "labels", "required_clearance"}
+        if unknown:
+            raise ConfigurationError("access contains unsupported field(s): " + ", ".join(sorted(unknown)) + ".")
+        result: dict[str, str] = {}
+        for key, target in (("allowed_roles", "allowed_roles"), ("allowed_departments", "allowed_departments"), ("labels", "security_labels")):
+            items = FrontendApiService._string_sequence(value.get(key, []), key, allow_empty=True)
+            if any("," in item or ";" in item for item in items):
+                raise ConfigurationError(f"{key} values must not contain commas or semicolons.")
+            if items:
+                result[target] = ",".join(sorted(set(items)))
+        clearance = value.get("required_clearance")
+        if clearance not in (None, ""):
+            if not isinstance(clearance, str) or clearance.strip().upper() not in ClearanceLevel.__members__:
+                raise ConfigurationError("required_clearance must be one of L0, L1, L2, L3, L4.")
+            result["required_clearance"] = clearance.strip().upper()
+        return result
 
     @staticmethod
     def _string_mapping(value: object) -> dict[str, str]:

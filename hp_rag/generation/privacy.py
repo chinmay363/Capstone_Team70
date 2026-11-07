@@ -168,8 +168,15 @@ class ResponsePrivacyService:
         if not authorized_context or any(chunk.dataset != dataset or chunk.lifecycle_status is not LifecycleStatus.ACTIVE for chunk in authorized_context):
             raise OutputPrivacyError("Generated response lacks active authorized context.")
         expected = tuple(
-            ContextCitation(chunk.dataset, chunk.document_id, chunk.chunk_id, chunk.chunk_index, chunk.version)
+            (chunk.dataset, chunk.document_id, chunk.chunk_id, chunk.chunk_index, chunk.version)
             for chunk in authorized_context
         )
-        if result.citations != expected:
+        # Citation metadata is descriptive enrichment (e.g. sender/subject) attached
+        # by the dataset adapter's citation_metadata_builder; it is not a provenance
+        # fact, so it is intentionally excluded from this authorization comparison.
+        actual = tuple(
+            (citation.dataset, citation.document_id, citation.chunk_id, citation.chunk_index, citation.version)
+            for citation in result.citations
+        )
+        if actual != expected:
             raise OutputPrivacyError("Generated response provenance is not limited to authorized context.")
