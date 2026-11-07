@@ -56,10 +56,10 @@ def test_context_store_survives_restart_and_requires_the_same_master_key(tmp_pat
 
 def test_encrypted_index_persists_one_ciphertext_per_chunk_and_deletes(tmp_path: Path) -> None:
     provider = TenSEALCKKSProvider(DIMENSION)
-    index = CKKSEncryptedVectorIndex(provider, tmp_path / "he")
+    index = CKKSEncryptedVectorIndex(provider.scorer, tmp_path / "he")
     index.insert("a", "vector:a", (0.1, 0.2, 0.3, 0.4))
     assert len(index.ciphertexts(("a",))["a"]) > 1000  # a CKKS ciphertext, not 4 plaintext floats
-    reopened = CKKSEncryptedVectorIndex(provider, tmp_path / "he")
+    reopened = CKKSEncryptedVectorIndex(provider.scorer, tmp_path / "he")
     assert reopened.indexed_chunk_ids() == ("a",) and reopened.vector_id_for("a") == "vector:a"
     assert reopened.delete("a") and not reopened.delete("a")
     assert not list((tmp_path / "he").glob("*.ckks"))
@@ -69,7 +69,7 @@ def test_encrypted_index_persists_one_ciphertext_per_chunk_and_deletes(tmp_path:
 
 def test_synchronize_backfills_from_faiss_and_prunes_orphans() -> None:
     faiss_index, _ = _faiss()
-    encrypted = CKKSEncryptedVectorIndex(TenSEALCKKSProvider(DIMENSION))
+    encrypted = CKKSEncryptedVectorIndex(TenSEALCKKSProvider(DIMENSION).scorer)
     encrypted.insert("orphan", "vector:orphan", (0.0, 0.0, 0.0, 1.0))
 
     assert synchronize_encrypted_index(faiss_index, encrypted) == 3
@@ -85,7 +85,7 @@ def _request() -> RetrievalRequest:
 def test_retrieval_scores_against_stored_ciphertexts_and_fails_closed_when_out_of_step() -> None:
     faiss_index, attestor = _faiss()
     provider = TenSEALCKKSProvider(DIMENSION)
-    encrypted = CKKSEncryptedVectorIndex(provider)
+    encrypted = CKKSEncryptedVectorIndex(provider.scorer)
     synchronize_encrypted_index(faiss_index, encrypted)
     retrieval = SecureRetrievalService(
         QueryProtectionService(b"q" * 32), faiss_index, provider,
@@ -102,3 +102,31 @@ def test_retrieval_scores_against_stored_ciphertexts_and_fails_closed_when_out_o
     faiss_index.insert(_chunk("new"), _embedding(attestor, _chunk("new"), (1.0, 0.0, 0.0, 0.0)))
     with pytest.raises(ConfigurationError, match="out of step"):
         retrieval.retrieve(_request(), (1.0, 0.0, 0.0, 0.0))
+
+
+def test_scorer_holds_no_secret_key_and_cannot_decrypt() -> None:
+    import tenseal as ts
+    from hp_rag.he import CKKSEncryptedScorer
+
+    provider = TenSEALCKKSProvider(DIMENSION)
+    scorer = provider.scorer
+    assert scorer.holds_secret_key is False
+    public = provider.key_holder.public_context_bytes()
+    assert not ts.context_from(public).has_secret_key()
+    with pytest.raises(ConfigurationError):
+        CKKSEncryptedScorer(DIMENSION, provider.secret_context_bytes())
+
+    stored = scorer.encrypt_serialized((0.2, 0.4, 0.0, 0.0))
+    encrypted_score = scorer.score(provider.key_holder.encrypt_query((1.0, 1.0, 0.0, 0.0)), {"x": stored})["x"]
+    with pytest.raises(Exception):
+        ts.ckks_vector_from(scorer._context, encrypted_score).decrypt()  # no secret key on the search side
+    assert provider.key_holder.decrypt_scores({"x": encrypted_score})["x"] == pytest.approx(0.6, abs=1e-3)
+
+
+def test_vectors_encrypted_by_the_public_scorer_survive_a_restart(tmp_path: Path) -> None:
+    keys = LocalFileMasterKeyProvider(tmp_path / "kma" / "master.key")
+    first = CKKSContextStore(tmp_path / "he" / "ckks_context.json", keys).load_or_create(DIMENSION)
+    stored = first.scorer.encrypt_serialized((0.5, 0.0, 0.5, 0.0))
+    restarted = CKKSContextStore(tmp_path / "he" / "ckks_context.json", keys).load_or_create(DIMENSION)
+    assert restarted.scorer is not first.scorer and restarted.scorer.holds_secret_key is False
+    assert restarted.refine_encrypted((1.0, 0.0, 1.0, 0.0), {"x": stored}, 1)[0].score == pytest.approx(1.0, abs=1e-3)

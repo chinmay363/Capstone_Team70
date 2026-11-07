@@ -167,7 +167,9 @@ class ProtectedRuntimeFactory:
             he_provider = CKKSContextStore(encrypted_index_directory / "ckks_context.json", master_keys).load_or_create(dimension)
         else:
             he_provider = TenSEALCKKSProvider(dimension)
-        encrypted_index = CKKSEncryptedVectorIndex(he_provider, encrypted_index_directory)
+        # The encrypted index (and so ingestion) gets only the public-key
+        # scorer; the secret key stays with he_provider.key_holder.
+        encrypted_index = CKKSEncryptedVectorIndex(he_provider.scorer, encrypted_index_directory)
         retrieval = SecureRetrievalService(
             QueryProtectionService(secrets.query_reference_key),
             index,

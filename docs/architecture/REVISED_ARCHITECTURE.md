@@ -116,6 +116,24 @@ vectors and prunes orphans, so a corpus prepared before this index existed is
 upgraded without re-embedding. Each ciphertext is about 330 KB at the default
 CKKS parameters (poly modulus 8192, dimension up to 4096).
 
-Limitation: the secret key still lives in the same process that computes the
-encrypted scores; separating the key holder from the scoring side is the next
-step in the architecture.
+### HE key separation
+
+CKKS is split into two roles with separate TenSEAL contexts
+(`hp_rag/security/homomorphic/tenseal_provider.py`):
+
+- `CKKSKeyHolder` (query side) owns the only secret key. It encrypts the query
+  vector and decrypts the final scalar scores.
+- `CKKSEncryptedScorer` (search side) is built from a public serialization
+  (public, Galois and relinearization keys; no secret key) and refuses a
+  context that carries one. It encrypts stored vectors at ingestion with the
+  public key and computes encrypted dot products, but cannot decrypt.
+
+`CKKSEncryptedVectorIndex`, and so ingestion, is given only the scorer. At
+query time the two exchange only serialized ciphertexts: encrypted query →
+blind scoring against stored ciphertexts → encrypted scores → decryption by
+the key holder. Candidate vectors and intermediate products are never
+decrypted. Both roles still run inside one backend process in the local demo;
+because their interface is ciphertext bytes, the scorer can be moved to a
+separate service without changing the protocol. The scalar scores the key
+holder decrypts are the remaining leakage (they reveal similarity, not
+vectors).

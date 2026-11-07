@@ -209,7 +209,7 @@ def test_encrypted_vector_index_follows_ingest_supersede_and_delete(tmp_path) ->
     from hp_rag.vector_index import CKKSEncryptedVectorIndex
 
     continual, principal, credential, storage, _, index, kma, policies, _, deletion_operations, _, _, iam, pep = services(tmp_path)
-    encrypted = CKKSEncryptedVectorIndex(TenSEALCKKSProvider(2), tmp_path / "he")
+    encrypted = CKKSEncryptedVectorIndex(TenSEALCKKSProvider(2).scorer, tmp_path / "he")
     continual._encrypted_index = encrypted  # type: ignore[attr-defined]
 
     first = continual.ingest("he-v1", document(1, PLAINTEXT_V1), principal.user_id, credential)

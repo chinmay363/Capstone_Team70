@@ -20,7 +20,8 @@ class CKKSEncryptedVectorIndex:
     without re-reading or re-encrypting plaintext vectors at query time.
     With a directory, ciphertexts are written as one file per chunk plus a
     small JSON manifest; without one the index is memory-only (tests).
-    Nothing here can decrypt: the secret key stays with the HE provider.
+    Nothing here can decrypt: it is given the public-key CKKS scorer only,
+    and the secret key stays with the key holder.
     """
 
     def __init__(self, encryptor, directory: Path | None = None) -> None:
