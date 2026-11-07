@@ -209,10 +209,16 @@ class ContinualLearningService:
                 raise ConfigurationError("DP embedding requires completed chunk classification.")
             protected = self._privacy.protect(embedding, chunk.classification.privacy_level)
             self._index.insert(chunk, protected)
+            if self._encrypted_index is not None:
+                # Two-track storage: FAISS keeps the DP vector for candidate
+                # search; the encrypted index keeps the exact vector, which
+                # CKKS protects, for accurate encrypted scoring.
+                from hp_rag.retrieval.vector_index.encrypted_index import EXACT
+                self._encrypted_index.insert(chunk.chunk_id, protected.metadata.vector_id, embedding.values, source=EXACT)
         self._stage_encrypted_vectors(chunks)
 
     def _stage_encrypted_vectors(self, chunks) -> None:
-        """Mirror each new DP vector into the CKKS Encrypted Vector Index."""
+        """Backfill any chunk the encrypted index is missing (legacy DP mirror)."""
         if self._encrypted_index is None:
             return
         from hp_rag.retrieval.vector_index.encrypted_index import synchronize_encrypted_index

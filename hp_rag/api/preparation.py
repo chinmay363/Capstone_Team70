@@ -163,6 +163,14 @@ class ProtectedCorpusBootstrapper:
         written = synchronize_encrypted_index(runtime.index, encrypted_index)
         if tuple(sorted(encrypted_index.indexed_chunk_ids())) != tuple(sorted(runtime.index.indexed_chunk_ids())):
             raise ExternalServiceError("Encrypted vector index does not match the protected FAISS index.")
+        legacy = encrypted_index.legacy_count() if hasattr(encrypted_index, "legacy_count") else 0
+        if legacy:
+            import sys
+            print(
+                f"Note: {legacy} encrypted vectors still mirror DP vectors; encrypted scoring for them uses the "
+                "DP query. Run start-backend.ps1 -Rebuild once to store exact encrypted vectors.",
+                file=sys.stderr,
+            )
         return written
 
     @staticmethod

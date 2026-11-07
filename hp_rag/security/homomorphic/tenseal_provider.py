@@ -166,6 +166,16 @@ class TenSEALCKKSProvider(HomomorphicEncryptionProvider):
     def encrypt_serialized(self, values: Sequence[float]) -> bytes:
         return self.scorer.encrypt_serialized(values)
 
+    def encrypt_query(self, values: Sequence[float]) -> bytes:
+        """Encrypt the query once at the query boundary (key holder only)."""
+        return self.key_holder.encrypt_query(values)
+
+    def refine_with_encrypted_query(self, encrypted_query: bytes, encrypted_candidates: Mapping[str, bytes], top_k: int) -> tuple[CandidateChunk, ...]:
+        """Score stored ciphertexts against an already encrypted query."""
+        if top_k <= 0:
+            raise ConfigurationError("CKKS top_k must be positive.")
+        return self._ranked(self.key_holder.decrypt_scores(self.scorer.score(encrypted_query, encrypted_candidates)), top_k)
+
     def refine_encrypted(self, query_vector: Sequence[float], encrypted_candidates: Mapping[str, bytes], top_k: int) -> tuple[CandidateChunk, ...]:
         """Score stored ciphertexts: encrypt query -> score blind -> decrypt scalars."""
         if top_k <= 0:

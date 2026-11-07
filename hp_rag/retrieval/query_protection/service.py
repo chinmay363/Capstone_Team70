@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
+from typing import Any
 
 from hp_rag.core.models import AuditEvent, CandidateChunk, PrivacyOperation, RetrievalRequest, RetrievalScope
 from hp_rag.core.exceptions import ConfigurationError, PrivacyBudgetExhaustedError
@@ -25,17 +26,39 @@ class ProtectedQuery:
     privacy_operation_id: str | None
     scope_fingerprint: str = ""
     scope: RetrievalScope | None = None
+    # Epsilon of the local DP applied to the query embedding, if any.
+    query_vector_epsilon: float | None = None
+    # CKKS ciphertext of the (DP-noised) query for encrypted scoring. Excluded
+    # from repr/compare; only the key holder can decrypt it.
+    encrypted_query: bytes | None = field(default=None, repr=False, compare=False)
 
 
 class QueryProtectionService:
     """Derive a keyed query reference while leaving plaintext transient only."""
 
-    def __init__(self, reference_key: bytes, budgets: PrivacyBudgetManager | None = None, epsilon: float = 0.0) -> None:
+    def __init__(self, reference_key: bytes, budgets: PrivacyBudgetManager | None = None, epsilon: float = 0.0, vector_privacy: Any | None = None) -> None:
         if len(reference_key) < 32:
             raise ConfigurationError("Query reference key must be at least 32 bytes.")
         if epsilon < 0:
             raise ConfigurationError("Query privacy epsilon cannot be negative.")
         self._reference_key, self._budgets, self._epsilon = reference_key, budgets, epsilon
+        self._vector_privacy = vector_privacy
+
+    def prepare(self, request: RetrievalRequest, query_vector: tuple[float, ...]) -> tuple[ProtectedQuery, tuple[float, ...]]:
+        """Protect the request and return the query vector search may use.
+
+        With query DP configured, the returned vector is the clipped, noised
+        release; the exact embedding never reaches FAISS or the CKKS scorer.
+        """
+        protected = self.protect(request)
+        if self._vector_privacy is None:
+            return protected, tuple(query_vector)
+        noised, operation = self._vector_privacy.privatize(request.request_id, query_vector)
+        return replace(
+            protected,
+            privacy_operation_id=protected.privacy_operation_id or operation.operation_id,
+            query_vector_epsilon=operation.epsilon,
+        ), noised
 
     def protect(self, request: RetrievalRequest) -> ProtectedQuery:
         if not request.user.is_active or not request.query.strip() or request.top_k <= 0:

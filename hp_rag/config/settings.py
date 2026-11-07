@@ -119,6 +119,7 @@ class Settings:
     financebench_source_mode: str
     evaluation_global_retrieval: bool
     evaluation_document_scoped_retrieval: bool
+    dp_query_vector_enabled: bool = True
 
     @property
     def dataset_root(self) -> Path:
@@ -213,6 +214,7 @@ class Settings:
             iam_token_signing_key_reference=source.get("HP_RAG_IAM_TOKEN_SIGNING_KEY_REFERENCE"),
             application_port=port,
             ablation_variant=source.get("HP_RAG_ABLATION_VARIANT") or None,
+            dp_query_vector_enabled=_read_bool("HP_RAG_DP_QUERY_VECTOR_ENABLED", source.get("HP_RAG_DP_QUERY_VECTOR_ENABLED", "true")),
             retrieval_dense_enabled=_read_bool("HP_RAG_RETRIEVAL_DENSE_ENABLED", source.get("HP_RAG_RETRIEVAL_DENSE_ENABLED", "true")),
             retrieval_bm25_enabled=_read_bool("HP_RAG_RETRIEVAL_BM25_ENABLED", source.get("HP_RAG_RETRIEVAL_BM25_ENABLED", "true")),
             retrieval_metadata_filtering_enabled=_read_bool("HP_RAG_RETRIEVAL_METADATA_FILTERING_ENABLED", source.get("HP_RAG_RETRIEVAL_METADATA_FILTERING_ENABLED", "true")),

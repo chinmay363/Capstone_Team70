@@ -18,7 +18,7 @@ from hp_rag.identity import HMACTokenCodec, IAMService, UserRepository
 from hp_rag.ingestion import DocumentIngestionService
 from hp_rag.kma import KeyManagementService, LocalFileMasterKeyProvider, ProtectedKeyRepository
 from hp_rag.policy import AuthorizationGrantIssuer, PolicyEnforcementPoint, PolicyInformationPoint, PolicyRepository, RuleBasedPolicyEngine
-from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
+from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OpenDPQueryVectorPrivacy, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
 from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
 from hp_rag.reranking import AuthorizationSafeReranker, RerankingConfiguration, SentenceTransformersCrossEncoderReranker
@@ -171,7 +171,12 @@ class ProtectedRuntimeFactory:
         # scorer; the secret key stays with he_provider.key_holder.
         encrypted_index = CKKSEncryptedVectorIndex(he_provider.scorer, encrypted_index_directory)
         retrieval = SecureRetrievalService(
-            QueryProtectionService(secrets.query_reference_key),
+            QueryProtectionService(
+                secrets.query_reference_key,
+                vector_privacy=OpenDPQueryVectorPrivacy(
+                    settings.dp_query_epsilon, settings.dp_embedding_clipping_bound, settings.dp_embedding_sensitivity,
+                ) if settings.dp_query_vector_enabled else None,
+            ),
             index,
             he_provider,
             observability=observability,

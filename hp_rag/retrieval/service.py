@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import perf_counter
 from typing import Sequence
 
@@ -14,7 +14,7 @@ from hp_rag.retrieval.query_protection.service import ProtectedQuery, QueryProte
 from hp_rag.retrieval.fusion import HybridRetrievalConfig, ReciprocalRankFusion
 from hp_rag.retrieval.lexical import BM25LexicalIndex
 from hp_rag.retrieval.vector_index.faiss_index import FaissProtectedVectorIndex
-from hp_rag.retrieval.vector_index.encrypted_index import CKKSEncryptedVectorIndex
+from hp_rag.retrieval.vector_index.encrypted_index import EXACT, CKKSEncryptedVectorIndex, unit_vector
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,11 +61,17 @@ class SecureRetrievalService:
         started = perf_counter()
         try:
             scope = self._effective_scope(request)
-            protected_query = self._query_protection.protect(request)
-            ann_candidates = self._dense_candidates(protected_query, query_vector, scope)
+            # Two tracks: FAISS (searchable in the clear) only gets the
+            # DP-noised query; the exact query is encrypted by the key holder
+            # and scored only as ciphertext against exact stored ciphertexts.
+            protected_query, search_vector = self._query_protection.prepare(request, tuple(query_vector))
+            encrypt_query = getattr(self._he_provider, "encrypt_query", None)
+            if encrypt_query is not None and self._encrypted_index is not None:
+                protected_query = replace(protected_query, encrypted_query=encrypt_query(unit_vector(query_vector)))
+            ann_candidates = self._dense_candidates(protected_query, search_vector, scope)
             lexical_candidates = self._lexical_candidates(request.query, scope)
             fused = self._fusion.fuse(ann_candidates, lexical_candidates, self._configuration)
-            refined = self._refine_fused(query_vector, fused, lexical_candidates, request.top_k)
+            refined = self._refine_fused(search_vector, fused, lexical_candidates, request.top_k, protected_query.encrypted_query)
         except Exception as exc:
             self._record("HE_RETRIEVAL", "failure", request, error_type=type(exc).__name__, latency_ms=int((perf_counter() - started) * 1000))
             raise
@@ -108,6 +114,7 @@ class SecureRetrievalService:
         fused: tuple[CandidateChunk, ...],
         lexical_candidates: tuple[CandidateChunk, ...],
         top_k: int,
+        encrypted_query: bytes | None = None,
     ) -> tuple[CandidateChunk, ...]:
         if not fused:
             return ()
@@ -124,7 +131,13 @@ class SecureRetrievalService:
             if current != set(candidate_vectors):
                 raise ConfigurationError("Encrypted vector index is out of step with the DP vector index.")
             ciphertexts = self._encrypted_index.ciphertexts(tuple(candidate_vectors))
-            refined = self._he_provider.refine_encrypted(query_vector, ciphertexts, len(ciphertexts))
+            exact = all(self._encrypted_index.source_for(chunk_id) == EXACT for chunk_id in ciphertexts)
+            if exact and encrypted_query is not None:
+                refined = self._he_provider.refine_with_encrypted_query(encrypted_query, ciphertexts, len(ciphertexts))
+            else:
+                # Legacy ciphertexts mirror DP vectors, so they must be scored
+                # with the DP query to stay in one geometry (rebuild upgrades).
+                refined = self._he_provider.refine_encrypted(query_vector, ciphertexts, len(ciphertexts))
         else:
             refined = self._he_provider.refine_candidates(query_vector, candidate_vectors, len(candidate_vectors))
         fused_by_id = {candidate.chunk_id: candidate for candidate in fused}

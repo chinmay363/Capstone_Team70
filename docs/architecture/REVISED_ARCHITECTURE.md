@@ -96,7 +96,8 @@ rest.
 
 ## Encrypted Vector Index (HE at indexing time)
 
-Every DP-protected vector that enters FAISS is also CKKS-encrypted and stored
+Every chunk that enters FAISS also gets a CKKS ciphertext of its exact
+embedding (see Two-track vectors below), stored
 in `CKKSEncryptedVectorIndex` (`hp_rag/retrieval/vector_index/encrypted_index.py`),
 one ciphertext file per chunk plus a manifest, under
 `var/local_demo/he_vectors/` in the local demo. Ingestion writes it, supersession
@@ -137,3 +138,37 @@ because their interface is ciphertext bytes, the scorer can be moved to a
 separate service without changing the protocol. The scalar scores the key
 holder decrypts are the remaining leakage (they reveal similarity, not
 vectors).
+
+### Two-track vectors: DP for search, exact-but-encrypted for scoring
+
+Each index gets exactly one protection:
+
+| Track | Stored vector | Query vector | Protection | Used for |
+|---|---|---|---|---|
+| FAISS (searchable in the clear) | DP-noised embedding | DP-noised query | OpenDP Laplace (local DP) | rough candidate list |
+| Encrypted Vector Index | exact embedding, unit-normalized, CKKS-encrypted | exact query, unit-normalized, CKKS-encrypted | CKKS (scorer has no secret key) | accurate re-ranking |
+
+At ingestion the continual-learning service inserts the DP vector into FAISS
+and the exact embedding (source `exact`) into the encrypted index. At query
+time `QueryProtectionService.prepare` produces the DP query for FAISS
+(`OpenDPQueryVectorPrivacy`, `HP_RAG_DP_QUERY_EPSILON`, switchable with
+`HP_RAG_DP_QUERY_VECTOR_ENABLED`), and the key holder encrypts the exact query
+(`ProtectedQuery.encrypted_query`, excluded from repr). The scorer computes
+encrypted cosine similarities against the exact ciphertexts; only the key
+holder decrypts the scalar scores.
+
+Why: DP noise at the configured clipping (L1 = 1, epsilon = 1, 768 dims)
+dominates the vectors, so noisy vectors alone carry little meaning. Encrypting
+an already-noised vector protects it twice and keeps none of the accuracy.
+With two tracks, noise only affects which candidates are fetched; their order
+comes from exact similarity computed under encryption.
+
+Upgrade path: ciphertexts written before this change mirror DP vectors
+(manifest schema 1, source `dp`). They are still scored, with the DP query so
+both sides share one geometry, and startup prints how many remain. One
+`start-backend.ps1 -Rebuild` re-embeds the documents and replaces them with
+exact ciphertexts.
+
+Remaining plaintext, stated plainly: the query text is read by the local
+embedding model and by BM25 inside the backend's trusted zone, and the
+decrypted similarity scores are visible to the key holder (query side).

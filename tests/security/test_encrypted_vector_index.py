@@ -130,3 +130,99 @@ def test_vectors_encrypted_by_the_public_scorer_survive_a_restart(tmp_path: Path
     restarted = CKKSContextStore(tmp_path / "he" / "ckks_context.json", keys).load_or_create(DIMENSION)
     assert restarted.scorer is not first.scorer and restarted.scorer.holds_secret_key is False
     assert restarted.refine_encrypted((1.0, 0.0, 1.0, 0.0), {"x": stored}, 1)[0].score == pytest.approx(1.0, abs=1e-3)
+
+
+def test_query_is_dp_noised_then_encrypted_and_only_the_ciphertext_is_scored() -> None:
+    from hp_rag.domain.models import PrivacyOperation
+
+    from hp_rag.retrieval.vector_index.encrypted_index import EXACT
+
+    faiss_index, _ = _faiss()
+    provider = TenSEALCKKSProvider(DIMENSION)
+    encrypted = CKKSEncryptedVectorIndex(provider.scorer)
+    exact_vectors = {"near": (0.9, 0.1, 0.0, 0.0), "mid": (0.5, 0.5, 0.0, 0.0), "far": (0.0, 0.0, 1.0, 0.0)}
+    for chunk_id, values in exact_vectors.items():
+        encrypted.insert(chunk_id, faiss_index.metadata_for(chunk_id).vector_id, values, source=EXACT)
+
+    class ShiftPrivacy:  # deterministic stand-in for OpenDP noise
+        def privatize(self, request_id, values):
+            return tuple(value + 0.01 for value in values), PrivacyOperation(f"dp:query:{request_id}", "test", 0.5, 0.0)
+
+    seen = []
+    original_search = faiss_index.search
+    faiss_index.search = lambda vector, *args: seen.append(tuple(vector)) or original_search(vector, *args)
+    plaintext_paths = []
+    provider.refine_encrypted = lambda *args: plaintext_paths.append(True)
+    retrieval = SecureRetrievalService(
+        QueryProtectionService(b"q" * 32, vector_privacy=ShiftPrivacy()), faiss_index, provider,
+        configuration=HybridRetrievalConfig(bm25_enabled=False, dense_k=3, fused_k=3), encrypted_index=encrypted,
+    )
+
+    result = retrieval.retrieve(_request(), (1.0, 0.0, 0.0, 0.0))
+
+    assert seen == [(1.01, 0.01, 0.01, 0.01)]  # FAISS got the DP release, not the exact query
+    assert result.protected_query.query_vector_epsilon == 0.5
+    assert result.protected_query.privacy_operation_id == "dp:query:r"
+    assert isinstance(result.protected_query.encrypted_query, bytes) and len(result.protected_query.encrypted_query) > 1000
+    assert "encrypted_query" not in repr(result.protected_query)
+    assert plaintext_paths == []  # scoring used the pre-encrypted exact query only
+    assert [item.chunk_id for item in result.refined_candidates] == ["near", "mid", "far"]
+
+
+def test_opendp_query_vector_privacy_clips_noises_and_accounts_epsilon() -> None:
+    from hp_rag.privacy import OpenDPQueryVectorPrivacy
+
+    privacy = OpenDPQueryVectorPrivacy(epsilon=2.0, clipping_bound=1.0, sensitivity=1.0)
+    values = (3.0, 1.0, 0.0, 0.0)
+    first, operation = privacy.privatize("req-1", values)
+    second, _ = privacy.privatize("req-2", values)
+
+    assert len(first) == 4 and first != values and first != second
+    assert operation.operation_id == "dp:query:req-1" and operation.epsilon == 2.0 and operation.delta == 0.0
+    with pytest.raises(ConfigurationError):
+        OpenDPQueryVectorPrivacy(epsilon=0.0, clipping_bound=1.0, sensitivity=1.0)
+    with pytest.raises(ConfigurationError):
+        privacy.privatize("req-3", (float("nan"), 0.0, 0.0, 0.0))
+
+
+def test_exact_ciphertexts_rank_correctly_even_when_dp_vectors_are_scrambled(tmp_path: Path) -> None:
+    from hp_rag.retrieval.vector_index.encrypted_index import DP_MIRROR, EXACT
+
+    attestor = ProtectedEmbeddingAttestor(b"d" * 32)
+    faiss_index = FaissProtectedVectorIndex(DIMENSION, attestor)
+    # DP (FAISS) vectors are pure noise relative to the truth...
+    noisy = {"near": (0.0, 0.0, 0.0, 1.0), "mid": (0.0, 0.0, 1.0, 0.0), "far": (1.0, 0.0, 0.0, 0.0)}
+    exact = {"near": (0.95, 0.05, 0.0, 0.0), "mid": (0.6, 0.4, 0.0, 0.0), "far": (0.0, 0.1, 0.9, 0.0)}
+    provider = TenSEALCKKSProvider(DIMENSION)
+    encrypted = CKKSEncryptedVectorIndex(provider.scorer, tmp_path / "he")
+    for name in noisy:
+        faiss_index.insert(_chunk(name), _embedding(attestor, _chunk(name), noisy[name]))
+        encrypted.insert(name, faiss_index.metadata_for(name).vector_id, exact[name], source=EXACT)
+    retrieval = SecureRetrievalService(
+        QueryProtectionService(b"q" * 32), faiss_index, provider,
+        configuration=HybridRetrievalConfig(bm25_enabled=False, dense_k=3, fused_k=3), encrypted_index=encrypted,
+    )
+
+    result = retrieval.retrieve(_request(), (1.0, 0.0, 0.0, 0.0))
+
+    # ...but encrypted scoring on exact vectors still ranks by true similarity.
+    assert [item.chunk_id for item in result.refined_candidates] == ["near", "mid", "far"]
+    reopened = CKKSEncryptedVectorIndex(provider.scorer, tmp_path / "he")
+    assert reopened.source_for("near") == EXACT and reopened.legacy_count() == 0
+    reopened.delete("near")
+    reopened.insert("near", "vector:near", noisy["near"])
+    assert reopened.source_for("near") == DP_MIRROR and reopened.legacy_count() == 1
+
+
+def test_schema_1_manifest_is_read_as_legacy_dp_mirror(tmp_path: Path) -> None:
+    import json
+
+    provider = TenSEALCKKSProvider(DIMENSION)
+    directory = tmp_path / "he"
+    first = CKKSEncryptedVectorIndex(provider.scorer, directory)
+    first.insert("a", "vector:a", (0.1, 0.2, 0.3, 0.4))
+    (directory / "manifest.json").write_text(json.dumps({"a": "vector:a"}), encoding="utf-8")
+
+    reopened = CKKSEncryptedVectorIndex(provider.scorer, directory)
+
+    assert reopened.vector_id_for("a") == "vector:a" and reopened.legacy_count() == 1
