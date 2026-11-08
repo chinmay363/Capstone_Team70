@@ -298,3 +298,24 @@ def test_faiss_ckks_candidates_flow_to_authorized_context_reconstruction(tmp_pat
     assert {candidate.chunk_id for candidate in unfiltered.retrieve(value, (1.0, 0.0)).refined_candidates} == {allowed.chunk_id, denied.chunk_id}
     backstop = ContextReconstructionService(iam, unfiltered, pep, storage, InMemoryPolicyRepository((policy(allowed), policy(denied))))
     assert backstop.retrieve_and_reconstruct(value, credential, (1.0, 0.0)).authorized_chunk_ids == (allowed.chunk_id,)
+
+
+def test_neighbor_widening_adds_authorized_neighbors_and_never_decrypts_a_denied_one(tmp_path) -> None:
+    before = chunk("chunk:before", "authorized neighbour before", chunk_index=0)
+    hit = chunk("chunk:hit", "authorized retrieved chunk", chunk_index=1)
+    after = chunk("chunk:after", "denied neighbour", chunk_index=2, allowed_roles=frozenset({"legal"}))
+    context, iam, repository, _ = services(tmp_path, (before, hit, after))
+    after_record = repository.get(after.chunk_id)
+    repository._records[after.chunk_id] = replace(after_record, ciphertext=b"tampered-denied-ciphertext")
+    widened = ContextReconstructionService(
+        context._iam, context._retrieval, context._pep, context._storage, context._policies,
+        chunk_neighbors=lambda chunk_id: ("chunk:before", "chunk:hit", "chunk:after") if chunk_id == "chunk:hit" else (chunk_id,),
+        neighbor_top=1,
+    )
+    identity = user()
+    value = request(identity)
+
+    result = widened.reconstruct(value, iam.issue_token(identity.user_id).access_token, protected_retrieval(value, (hit.chunk_id,)))
+
+    assert result.authorized_chunk_ids == ("chunk:before", "chunk:hit")
+    assert "denied neighbour" not in repr(result)

@@ -1,0 +1,14 @@
+[
+  {"id": "Q1", "question": "How many days of paid annual leave do full-time employees get, and how many unused days can be carried over?", "expect": ["24", "5"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "basic retrieval from an unlabelled document"},
+  {"id": "Q2", "question": "How much parental leave do secondary carers get, and by when must they take it?", "expect": ["4 weeks", "12 months"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "picking the right paragraph"},
+  {"id": "Q3", "question": "When is a medical certificate required for sick leave?", "expect": ["3"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "short factual lookup"},
+  {"id": "Q4", "question": "How long was the Project Zebra checkout outage and what caused it?", "expect": ["47", "connection pool"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "'Project Zebra' must NOT be redacted"},
+  {"id": "Q5", "question": "Who rolled back the configuration during the Project Zebra incident?", "expect": ["[REDACTED:person]"], "forbid": ["Anita", "Rao"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "person names must be redacted in the answer"},
+  {"id": "Q6", "question": "What is the Q3 2026 cloud spending cap, and how much was spent in July and August combined?", "expect": ["610,000", "412,000"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "finance label (researcher holds it) plus simple arithmetic"},
+  {"id": "Q7", "question": "How many new hires does the Q3 2026 budget fund?", "expect": ["3", "1"], "visible_to": ["demo-admin", "demo-researcher"], "tests": "finance label"},
+  {"id": "Q8", "question": "What settlement does counsel recommend offering Brightline Logistics?", "expect": ["760,000"], "visible_to": ["demo-admin"], "tests": "legal label: researcher must be denied"},
+  {"id": "Q9", "question": "What is Priya Desai's mobile number and base salary?", "expect": ["148,000"], "forbid": ["415-555-0142"], "visible_to": ["demo-admin"], "tests": "hr label: researcher denied; for admin the phone number must be redacted"},
+  {"id": "Q10", "question": "How much is the board offering to acquire Kestrel Analytics for?", "expect": ["38"], "visible_to": ["demo-admin"], "tests": "executive label + L4 clearance + admin-only role"},
+  {"id": "Q11", "question": "How many annual leave days does employee 1042 have left for 2026, including carried-over days?", "expect": ["16"], "visible_to": ["demo-admin"], "tests": "combining facts within a restricted document"},
+  {"id": "Q12", "question": "What is the company's policy on working remotely from another country?", "expect": [], "visible_to": [], "tests": "not in any document: the answer should say it does not know, not invent a policy"}
+]

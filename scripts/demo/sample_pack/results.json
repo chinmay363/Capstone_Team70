@@ -1,0 +1,18 @@
+[
+  {
+    "user": "demo-admin",
+    "id": "Q10",
+    "verdict": "PASS",
+    "seconds": 18.1,
+    "citations": 5,
+    "release_outcome": "released",
+    "error": null,
+    "cited_documents": [
+      "lewis-a/inbox/196.",
+      "sample-exec-acquisition-memo",
+      "sample-finance-q3-budget",
+      "sample-legal-vendor-dispute"
+    ],
+    "answer": "The board is offering to acquire Kestrel Analytics for $38 million."
+  }
+]

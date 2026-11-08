@@ -121,11 +121,14 @@ def _ingestion(chunk_size_words: int, chunk_overlap_words: int) -> DocumentInges
 
 
 def _f1(actual: str, expected: str) -> float:
-    left, right = actual.lower().split(), expected.lower().split()
-    if not left or not right:
-        return 0.0
-    overlap = len(set(left) & set(right))
-    return 2.0 * overlap / (len(left) + len(right))
+    # Same SQuAD-style scoring as the E0 baseline, so stage F1 is comparable.
+    from evaluation.enron import scoring
+    return scoring.f1_score(actual, expected)
+
+
+def _exact(actual: str, expected: str) -> float:
+    from evaluation.enron import scoring
+    return float(scoring.exact_match(actual, expected))
 
 
 def _means(values: dict[str, list[float]]) -> dict[str, float]:
@@ -202,7 +205,7 @@ def _run_control(
 
     # E0 intentionally never constructs or calls protected components.
     if stage is Stage.E0:
-        generator = OllamaLLMProvider(ollama_base_url, generation_model)
+        generator = OllamaLLMProvider(ollama_base_url, generation_model, concise=True)
         recall, reciprocal, exact, f1 = [], [], [], []
         for position, item in enumerate(corpus.questions):
             vector = timed("query_embedding", lambda item=item, position=position: embeddings.embed_query(corpus.dataset, f"stagewise-{position}", item.question))
@@ -213,7 +216,7 @@ def _run_control(
             recall.append(float(rank is not None)); reciprocal.append(0.0 if rank is None else 1.0 / rank)
             context = tuple(next(chunk for chunk in chunks if chunk.chunk_id == candidate.chunk_id) for candidate in candidates)
             result = timed("generation", lambda: generator.generate(GenerationRequest(request.request_id, request.user, item.question, context)))
-            exact.append(float(result.answer.strip().lower() == answers[item.question_id].strip().lower())); f1.append(_f1(result.answer, answers[item.question_id]))
+            exact.append(_exact(result.response, answers[item.question_id])); f1.append(_f1(result.response, answers[item.question_id]))
         evidence = ExecutionEvidence(used, {"retrieval_search": "candidate retrieval", "generation": "plaintext Ollama generation"}, corpus.corpus_fingerprint, corpus.chunk_ids_sha256)
         metrics = _means(timings) | {"retrieval_recall_at_k": sum(recall) / len(recall), "retrieval_mrr": sum(reciprocal) / len(reciprocal), "answer_exact_match": sum(exact) / len(exact), "answer_token_f1": sum(f1) / len(f1)}
         return CumulativeStageResult(metrics, evidence, _configuration(corpus, embedding_model, generation_model, values.shape[1]))
@@ -269,7 +272,7 @@ def _run_control(
         generation = None
         if stage in {Stage.E4, Stage.E5}:
             output_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), PrivacyBudgetManager((PrivacyBudget(f"output:{corpus.dataset}", "output", 1000.0),), observability), OutputPrivacyConfiguration(1.0, 3, 4000), observability=observability)
-            generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model), output_privacy, observability)
+            generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model, concise=True), output_privacy, observability)
         recall: list[float] = []; reciprocal: list[float] = []; exact: list[float] = []; f1: list[float] = []
         generated_with_citations = 0
         for position, item in enumerate(corpus.questions):
@@ -282,10 +285,10 @@ def _run_control(
             recall.append(float(rank is not None)); reciprocal.append(0.0 if rank is None else 1.0 / rank)
             if generation is not None:
                 result = timed("generation_pprg", lambda: generation.generate(request, credential, vector))
-                if not result.citations:
+                if result.release_outcome == "released" and not result.citations:
                     raise RuntimeError("Stagewise E4/E5 generation produced no authorized citations.")
                 generated_with_citations += 1
-                exact.append(float(result.answer.strip().lower() == answers[item.question_id].strip().lower())); f1.append(_f1(result.answer, answers[item.question_id]))
+                exact.append(_exact(result.response, answers[item.question_id])); f1.append(_f1(result.response, answers[item.question_id]))
         if stage in {Stage.E4, Stage.E5}:
             if generated_with_citations != len(corpus.questions):
                 raise RuntimeError("Stagewise E4/E5 did not execute authorized generation and citation creation for every question.")

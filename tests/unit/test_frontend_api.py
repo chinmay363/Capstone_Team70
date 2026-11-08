@@ -198,3 +198,17 @@ def test_admin_can_edit_an_existing_user_without_changing_the_password() -> None
     assert login.passwords == {}
     assert result["clearance_level"] == "L4" and result["access_labels"] == ["legal", "pii"]
     assert value._users.get("frontend-user").clearance_level == ClearanceLevel.L4
+
+
+def test_spent_privacy_budget_is_reported_as_429_not_an_outage() -> None:
+    from hp_rag.exceptions import PrivacyBudgetExhaustedError
+
+    class SpentBudgetService:
+        def query(self, credential, payload):
+            raise PrivacyBudgetExhaustedError("Privacy budget output:enron cannot fund the output operation.")
+
+    response = FrontendHttpApplication(SpentBudgetService()).handle(ApiRequest(
+        "POST", "/query", {"Authorization": "Bearer token"}, {"question": "q", "dataset": "enron", "purpose": "research"},
+    ))
+    assert response.status == 429
+    assert "output:enron" not in str(response.body)

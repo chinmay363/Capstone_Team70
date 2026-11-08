@@ -77,7 +77,7 @@ class SecureRetrievalService:
             )
             ann_candidates = self._dense_candidates(protected_query, search_vector, scope, access_filter)
             lexical_candidates = self._lexical_candidates(request.query, scope, access_filter)
-            fused = self._fusion.fuse(ann_candidates, lexical_candidates, self._configuration)
+            fused = self._with_index_vector_ids(self._fusion.fuse(ann_candidates, lexical_candidates, self._configuration))
             pool = fused + self._full_scan_pool(fused, search_vector, scope, request, protected_query.encrypted_query)
             refined = self._refine_fused(search_vector, pool, lexical_candidates, request.top_k, protected_query.encrypted_query)
         except Exception as exc:
@@ -98,6 +98,16 @@ class SecureRetrievalService:
             tuple(lexical_candidates), tuple(fused),
             0 if access_filter is None else access_filter.excluded,
         )
+
+    def _with_index_vector_ids(self, candidates: tuple[CandidateChunk, ...]) -> tuple[CandidateChunk, ...]:
+        """BM25-only candidates carry a lexical placeholder vector id; give them
+        the vector id the index holds so they are scored under encryption too
+        (otherwise candidate_vectors drops them and they never get an HE rank)."""
+        resolved: list[CandidateChunk] = []
+        for candidate in candidates:
+            metadata = self._vector_index.metadata_for(candidate.chunk_id) if candidate.dense_rank is None else None
+            resolved.append(replace(candidate, vector_id=metadata.vector_id) if metadata is not None else candidate)
+        return tuple(resolved)
 
     def _full_scan_pool(self, fused, search_vector, scope, request: RetrievalRequest, encrypted_query: bytes | None) -> tuple[CandidateChunk, ...]:
         """Every eligible chunk FAISS did not already propose, if the corpus is
@@ -162,13 +172,25 @@ class SecureRetrievalService:
             if current != set(candidate_vectors):
                 raise ConfigurationError("Encrypted vector index is out of step with the DP vector index.")
             ciphertexts = self._encrypted_index.ciphertexts(tuple(candidate_vectors))
-            exact = all(self._encrypted_index.source_for(chunk_id) in SCORED_WITH_EXACT_QUERY for chunk_id in ciphertexts)
-            if exact and encrypted_query is not None:
-                refined = self._he_provider.refine_with_encrypted_query(encrypted_query, ciphertexts, len(ciphertexts))
-            else:
-                # Legacy ciphertexts mirror DP vectors, so they must be scored
-                # with the DP query to stay in one geometry (rebuild upgrades).
-                refined = self._he_provider.refine_encrypted(query_vector, ciphertexts, len(ciphertexts))
+            exact_ids = {
+                chunk_id for chunk_id in ciphertexts
+                if self._encrypted_index.source_for(chunk_id) in SCORED_WITH_EXACT_QUERY
+            } if encrypted_query is not None else set()
+            legacy = {chunk_id: value for chunk_id, value in ciphertexts.items() if chunk_id not in exact_ids}
+            exact_ranked: tuple[CandidateChunk, ...] = ()
+            if exact_ids:
+                exact_ranked = self._he_provider.refine_with_encrypted_query(
+                    encrypted_query, {chunk_id: ciphertexts[chunk_id] for chunk_id in exact_ids}, len(exact_ids)
+                )
+            legacy_ranked: tuple[CandidateChunk, ...] = ()
+            if legacy:
+                # Legacy ciphertexts mirror DP vectors, so they are scored with
+                # the DP query to stay in one geometry (a rebuild or re-upload
+                # upgrades them). They are ranked after the exact entries: a
+                # few legacy chunks must not push the whole pool onto the noisy
+                # DP query, and their noisy scores are not comparable anyway.
+                legacy_ranked = self._he_provider.refine_encrypted(query_vector, legacy, len(legacy))
+            refined = exact_ranked + legacy_ranked
         else:
             refined = self._he_provider.refine_candidates(query_vector, candidate_vectors, len(candidate_vectors))
         fused_by_id = {candidate.chunk_id: candidate for candidate in fused}

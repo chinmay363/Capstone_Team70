@@ -14,7 +14,9 @@ from hp_rag.interfaces.providers import LLMProvider
 class OllamaLLMProvider(LLMProvider):
     """Invoke local Ollama `/api/generate` without persisting prompts or output."""
 
-    def __init__(self, base_url: str, model: str, timeout_seconds: float = 60.0) -> None:
+    def __init__(self, base_url: str, model: str, timeout_seconds: float = 60.0, *, concise: bool = False, options: dict[str, Any] | None = None) -> None:
+        """``concise`` adds the E0 baseline's "single, concise sentence" instruction
+        so stagewise answer scores compare like with like."""
         normalized_base_url = base_url.rstrip("/")
         if not normalized_base_url.startswith(("http://", "https://")):
             raise ConfigurationError("Ollama base URL must use HTTP or HTTPS.")
@@ -25,18 +27,24 @@ class OllamaLLMProvider(LLMProvider):
         self._base_url = normalized_base_url
         self._model = model.strip()
         self._timeout_seconds = timeout_seconds
+        self._concise = concise
+        # Ollama model options (temperature, num_ctx, num_predict). The stagewise
+        # eval pins the same values as the E0 baseline so generation is comparable.
+        self._options = dict(options) if options else None
 
     def generate(self, request_data: GenerationRequest) -> GenerationResult:
         if not request_data.question.strip():
             raise ConfigurationError("A generation question is required.")
         if not request_data.authorized_context:
             raise ConfigurationError("Ollama generation requires authorized context.")
-        prompt = self._prompt_for(request_data)
+        prompt = self._prompt_for(request_data, concise=self._concise)
         payload: dict[str, Any] = {
             "model": self._model,
             "prompt": prompt,
             "stream": False,
         }
+        if self._options:
+            payload["options"] = self._options
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request_object = request.Request(
             f"{self._base_url}/api/generate",
@@ -59,7 +67,7 @@ class OllamaLLMProvider(LLMProvider):
         return GenerationResult(request_data.request_id, response_text.strip(), model)
 
     @staticmethod
-    def _prompt_for(request_data: GenerationRequest) -> str:
+    def _prompt_for(request_data: GenerationRequest, concise: bool = False) -> str:
         context = "\n\n".join(
             "[source "
             f"dataset={chunk.dataset} document_id={chunk.document_id} "
@@ -70,7 +78,9 @@ class OllamaLLMProvider(LLMProvider):
         return (
             "Answer using only the authorized source excerpts below. "
             "If the answer is not present, say 'I don't know.' "
-            "Do not infer or reveal information outside these excerpts.\n\n"
+            "Do not infer or reveal information outside these excerpts.\n"
+            + ("Answer in a single, concise sentence.\n" if concise else "")
+            + "\n"
             f"Authorized source excerpts:\n{context}\n\n"
             f"Question: {request_data.question}\nAnswer:"
         )

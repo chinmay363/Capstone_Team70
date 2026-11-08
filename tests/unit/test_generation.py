@@ -263,3 +263,42 @@ def test_generation_service_integrates_iam_pep_kma_context_before_provider(tmp_p
     assert denied.content not in repr(provider.requests[0])
     assert result.citations == (result.citations[0],)
     assert result.citations[0].chunk_id == allowed.chunk_id
+
+
+def test_concise_prompt_matches_the_e0_baseline_instruction() -> None:
+    from hp_rag.domain.models import ClearanceLevel, DocumentChunk, GenerationRequest, Role, User
+    from hp_rag.generation.ollama import OllamaLLMProvider
+
+    user = User("u", Role("researcher"), "research", ClearanceLevel.L2, frozenset({"enron"}), "research", "active")
+    request = GenerationRequest("r", user, "Who?", (DocumentChunk("enron", "d", "d:0", 0, "text"),))
+    assert "single, concise sentence" in OllamaLLMProvider._prompt_for(request, concise=True)
+    assert "single, concise sentence" not in OllamaLLMProvider._prompt_for(request)
+
+
+def test_generation_options_are_sent_and_match_the_e0_baseline(monkeypatch) -> None:
+    import json as _json
+    from hp_rag.domain.models import ClearanceLevel, DocumentChunk, GenerationRequest, Role, User
+    from hp_rag.generation import ollama as module
+    import experiments.hp_rag.workload as workload
+    from baselines.enron import config as baseline
+
+    sent = {}
+
+    class _Response:
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+        def read(self): return _json.dumps({"response": "Houston.", "model": "m"}).encode()
+
+    def fake_urlopen(req, timeout):
+        sent.update(_json.loads(req.data)); return _Response()
+
+    monkeypatch.setattr(module.request, "urlopen", fake_urlopen)
+    options = workload._baseline_generation_options()
+    assert options == {"temperature": baseline.LLM_TEMPERATURE, "num_predict": baseline.GEN_NUM_PREDICT, "num_ctx": baseline.GEN_NUM_CTX}
+    user = User("u", Role("researcher"), "research", ClearanceLevel.L2, frozenset({"enron"}), "research", "active")
+    request_data = GenerationRequest("r", user, "Who?", (DocumentChunk("enron", "d", "d:0", 0, "text"),))
+    module.OllamaLLMProvider("http://127.0.0.1:1", "m", options=options).generate(request_data)
+    assert sent["options"] == options
+    sent.clear()
+    module.OllamaLLMProvider("http://127.0.0.1:1", "m").generate(request_data)
+    assert "options" not in sent

@@ -25,7 +25,7 @@ def _spec(names: set[str], scope: str, stages: frozenset[Stage], group: str) -> 
 
 
 SPECS = (
-    _spec({"answer_threshold_accuracy", "answer_token_f1", "answer_exact_match", "answer_accuracy", "normalized_exact_match", "token_f1", "numeric_answer_accuracy"}, "PIPELINE", frozenset({Stage.E0, Stage.E4, Stage.E5}), "answer")
+    _spec({"answer_threshold_accuracy", "answer_token_f1", "answer_token_f1_released", "answer_fact_accuracy", "answer_fact_accuracy_redaction_aware", "answer_token_f1_redaction_aware", "answer_fact_accuracy_released_redaction_aware", "answer_exact_match", "answer_accuracy", "normalized_exact_match", "token_f1", "numeric_answer_accuracy"}, "PIPELINE", frozenset({Stage.E0, Stage.E4, Stage.E5}), "answer")
     | _spec({"retrieval_recall_at_k", "retrieval_precision_at_k", "retrieval_mrr", "retrieval_ndcg_at_k", "recall_at_1", "recall_at_3", "recall_at_5", "recall_at_10", "mrr", "ndcg_at_10", "evidence_retrieval_success", "retrieval_latency_seconds", "retrieval_search_latency_seconds"}, "PIPELINE", ALL, "retrieval")
     | _spec({"authorized_decryption_success_rate", "unauthorized_denial_rate", "unauthorized_plaintext_exposure_rate", "policy_decision_correctness", "abe_encryption_latency_seconds", "authorized_abe_decryption_latency_seconds", "encrypted_storage_expansion_ratio", "authorization_latency_seconds", "decryption_latency_seconds", "context_reconstruction_latency_seconds"}, "MODULE", E1_UP, "access_control")
     | _spec({"dp_epsilon", "dp_delta", "dp_privacy_budget_consumed", "dp_privacy_budget_remaining", "dp_budget_exhaustion_denial_correctness", "dp_transformation_latency_seconds", "dp_top_k_overlap", "embedding_cosine_similarity"}, "MODULE", E2_UP, "dp")

@@ -9,7 +9,7 @@ from typing import Mapping
 from urllib.parse import parse_qs, urlsplit
 
 from hp_rag.api.service import FrontendApiService
-from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, HPRAGError, ResourceNotFoundError
+from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, HPRAGError, PrivacyBudgetExhaustedError, ResourceNotFoundError
 import traceback
 
 @dataclass(frozen=True, slots=True)
@@ -44,6 +44,9 @@ class FrontendHttpApplication:
             return ApiResponse(404, {"error": "The requested resource was not found."})
         except ConfigurationError as exc:
             return ApiResponse(400, {"error": str(exc)})
+        except PrivacyBudgetExhaustedError:
+            # Not an outage: the dataset's DP budget is spent until it is reset.
+            return ApiResponse(429, {"error": "The privacy budget for this dataset is used up."})
         except HPRAGError:
             traceback.print_exc()
             return ApiResponse(503, {"error": "The protected service is currently unavailable."})

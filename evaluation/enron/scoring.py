@@ -107,3 +107,43 @@ def is_correct(
             return True
 
     return f1_score(prediction, ground_truth) >= f1_threshold
+
+
+# Words that carry no answer content; ignored when isolating the key fact.
+_KEY_FACT_STOP_WORDS = frozenset(
+    "a an the is are was were be been of to in on at for and or with by from that this it as "
+    "his her their its he she they them who what which when where how do does did according "
+    "email emails mentioned mention mentions".split()
+)
+KEY_FACT_RECALL_THRESHOLD = 0.6
+
+
+def _stem(token: str) -> str:
+    # Light suffix folding so "provides"/"provide", "mentioned"/"mention" match.
+    for suffix in ("ing", "ed", "es", "s"):
+        if len(token) > len(suffix) + 2 and token.endswith(suffix):
+            return token[: -len(suffix)]
+    return token
+
+
+def key_fact_tokens(ground_truth: str, question: str) -> list[str]:
+    """Gold-answer tokens that are not restated from the question.
+
+    EnronQA gold answers are full sentences that echo the question ("Mike
+    Bridges provides the phone number 5-4079 as a contact number in his email
+    to Stephanie Panus"), so plain F1 punishes a correct short answer
+    ("5-4079"). Removing the question's words leaves the fact being asked for.
+    """
+    asked = {_stem(token) for token in normalize_answer(question).split()}
+    return [_stem(token) for token in normalize_answer(ground_truth).split() if _stem(token) not in asked and token not in _KEY_FACT_STOP_WORDS]
+
+
+def is_correct_key_fact(prediction: str, ground_truth: str, question: str, threshold: float = KEY_FACT_RECALL_THRESHOLD) -> bool:
+    """is_correct, or the prediction contains most of the gold's key-fact tokens."""
+    if is_correct(prediction, ground_truth):
+        return True
+    key = key_fact_tokens(ground_truth, question)
+    if not key:
+        return False
+    predicted = {_stem(token) for token in normalize_answer(prediction).split()}
+    return sum(token in predicted for token in key) / len(key) >= threshold

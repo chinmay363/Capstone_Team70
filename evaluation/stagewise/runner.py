@@ -30,7 +30,7 @@ from evaluation.stagewise.stages import Stage, definition_for
 
 
 _METRIC_UNITS = {
-    "answer_threshold_accuracy": "ratio", "answer_token_f1": "ratio", "answer_exact_match": "ratio",
+    "answer_threshold_accuracy": "ratio", "answer_token_f1": "ratio", "answer_token_f1_released": "ratio", "answer_fact_accuracy": "ratio", "answer_fact_accuracy_redaction_aware": "ratio", "answer_token_f1_redaction_aware": "ratio", "answer_fact_accuracy_released_redaction_aware": "ratio", "answer_exact_match": "ratio",
     "answer_accuracy": "ratio", "normalized_exact_match": "ratio", "token_f1": "ratio", "numeric_answer_accuracy": "ratio",
     "retrieval_recall_at_k": "ratio", "retrieval_precision_at_k": "ratio", "retrieval_mrr": "ratio", "retrieval_ndcg_at_k": "ratio",
     "recall_at_1": "ratio", "recall_at_3": "ratio", "recall_at_5": "ratio", "recall_at_10": "ratio", "mrr": "ratio", "ndcg_at_10": "ratio", "evidence_retrieval_success": "ratio",
@@ -244,6 +244,15 @@ def _block_fairness_mismatch(artifact: dict[str, Any], output_root: Path) -> dic
     return artifact
 
 
+def _eval_max_words() -> int:
+    """Words kept per Enron email for E1-E5. Default: the whole email, like E0.
+
+    The old 160-word slice cut 26 of the 30 n=30 gold emails and dropped the
+    answer from 8 of them, so E1-E5 answered from less text than E0.
+    """
+    return int(os.environ.get("HP_RAG_EVAL_MAX_WORDS", "100000") or "100000")
+
+
 def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str,
                    embedding_provider: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
     variants = {Stage.E1: "baseline_abe", Stage.E2: "baseline_abe_dp", Stage.E3: "baseline_abe_dp_he", Stage.E4: "baseline_abe_dp_he_pprg", Stage.E5: "full_hp_rag"}
@@ -253,7 +262,7 @@ def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, out
     missing = [name for name in required if not os.environ.get(name)]
     if missing: raise RuntimeError("Missing protected experiment providers: " + ", ".join(missing))
     from experiments.hp_rag.workload import load_enron_workload_for_question_ids, run_real_variant
-    if dataset == "enron": workload, version = load_enron_workload_for_question_ids(Path("baselines/enron/data"), manifest.question_ids), "enron_qa_0922"
+    if dataset == "enron": workload, version = load_enron_workload_for_question_ids(Path("baselines/enron/data"), manifest.question_ids, _eval_max_words()), "enron_qa_0922"
     else:
         from experiments.hp_rag.financebench_workload import load_financebench_workload_for_question_ids
         workload, version = load_financebench_workload_for_question_ids(Path("data/financebench"), manifest.question_ids), "financebench_evidence"
@@ -268,7 +277,7 @@ def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, out
         name = aliases.get(item["metric_name"], item["metric_name"])
         if name in metrics: metrics[name] = _metric(item["metric_value"], item["unit"], item["status"], item.get("notes"))
     dimension = next((item["metric_value"] for item in result.as_dict()["metrics"] if item["metric_name"] == "embedding_dimension"), None)
-    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "openabe_authority_directory": authority_directory, "top_k": 5, "chunking": "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
+    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "openabe_authority_directory": authority_directory, "top_k": 5, "chunking": f"full email (max_words={_eval_max_words()}), 120-word chunks" if dataset == "enron" else "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
 
 
 def _run_enron_parity_control(stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:

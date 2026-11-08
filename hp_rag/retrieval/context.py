@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Sequence
+from typing import Callable, Sequence
 
 from hp_rag.core.models import DocumentChunk, RetrievalRequest, RetrievalScope
 from hp_rag.audit import ObservabilityService
@@ -43,6 +43,9 @@ class ContextReconstructionService:
         observability: ObservabilityService | None = None,
         deletion_operations: DeletionOperationRepository | None = None,
         versions: DocumentVersionRepository | None = None,
+        *,
+        chunk_neighbors: Callable[[str], Sequence[str]] | None = None,
+        neighbor_top: int = 0,
     ) -> None:
         self._iam = iam
         self._retrieval = retrieval
@@ -52,6 +55,14 @@ class ContextReconstructionService:
         self._observability = observability
         self._deletion_operations = deletion_operations
         self._versions = versions
+        # Optional context widening: for the top ``neighbor_top`` candidates, also
+        # reconstruct the adjacent chunks of the same document (in document order).
+        # Each neighbour goes through the same policy check and decryption as a
+        # retrieved chunk, so nothing unauthorized is added.
+        if neighbor_top < 0:
+            raise ValueError("neighbor_top cannot be negative.")
+        self._chunk_neighbors = chunk_neighbors
+        self._neighbor_top = neighbor_top if chunk_neighbors is not None else 0
 
     def retrieve_and_reconstruct(
         self,
@@ -91,14 +102,14 @@ class ContextReconstructionService:
         chunks: list[DocumentChunk] = []
         seen_chunk_ids: set[str] = set()
         request_attributes = {"dataset": request.dataset, "purpose": request.purpose, "request_id": request.request_id}
-        for candidate in retrieval.refined_candidates:
-            if candidate.chunk_id in seen_chunk_ids:
+        for chunk_id in self._context_chunk_ids(retrieval):
+            if chunk_id in seen_chunk_ids:
                 continue
-            seen_chunk_ids.add(candidate.chunk_id)
+            seen_chunk_ids.add(chunk_id)
             try:
-                resource = self._storage.authorization_resource(candidate.chunk_id)
+                resource = self._storage.authorization_resource(chunk_id)
             except ResourceNotFoundError:
-                self._record_denial(request, candidate.chunk_id, "ResourceNotFoundError")
+                self._record_denial(request, chunk_id, "ResourceNotFoundError")
                 continue
             if self._deletion_operations is not None and self._deletion_operations.document_is_unavailable(resource.dataset, resource.document_id):
                 self._record_denial(request, resource.chunk_id, "DeletionInProgress")
@@ -117,13 +128,23 @@ class ContextReconstructionService:
                 authorization = self._pep.authorize(request.user, resource, request_attributes, policy)
             except AuthorizationDeniedError:
                 continue
-            chunks.append(self._storage.decrypt_authorized(candidate.chunk_id, authorization))
+            chunks.append(self._storage.decrypt_authorized(chunk_id, authorization))
         self._record(request, len(chunks), len(retrieval.refined_candidates))
         return ContextReconstructionResult(
             request_id=request.request_id,
             authorized_chunk_ids=tuple(chunk.chunk_id for chunk in chunks),
             chunks=tuple(chunks),
         )
+
+    def _context_chunk_ids(self, retrieval: ProtectedRetrieval) -> list[str]:
+        ordered: list[str] = []
+        for position, candidate in enumerate(retrieval.refined_candidates):
+            if position < self._neighbor_top and self._chunk_neighbors is not None:
+                window = list(self._chunk_neighbors(candidate.chunk_id))
+                ordered.extend(window if candidate.chunk_id in window else [candidate.chunk_id, *window])
+            else:
+                ordered.append(candidate.chunk_id)
+        return ordered
 
     def _record(self, request: RetrievalRequest, authorized_count: int, refined_count: int) -> None:
         if self._observability is not None:

@@ -97,3 +97,44 @@ def test_secure_hybrid_retrieval_preserves_dp_faiss_and_filters_before_ckks() ->
     assert [item.chunk_id for item in result.fused_candidates] == ["alpha"]
     assert [item.chunk_id for item in result.refined_candidates] == ["alpha"]
     assert result.protected_query.scope == request.scope
+
+
+class RecordingHE(EchoHE):
+    def __init__(self):
+        self.scored: set[str] = set()
+
+    def refine_candidates(self, query_vector, candidate_vectors, top_k):
+        self.scored |= set(candidate_vectors)
+        return super().refine_candidates(query_vector, candidate_vectors, top_k)
+
+
+def test_lexical_only_candidates_are_still_scored_by_the_he_stage() -> None:
+    # Regression: BM25-only candidates carried a "lexical:" placeholder vector id,
+    # so candidate_vectors dropped them and they never received an HE rank.
+    attestor = ProtectedEmbeddingAttestor(b"d" * 32)
+    dense = FaissProtectedVectorIndex(2, attestor)
+    lexical = BM25LexicalIndex()
+    alpha = chunk("alpha", "liabilities and revenue", "Alpha")
+    beta = chunk("beta", "capital expenditure plan", "Beta")
+    dense.insert(alpha, protected_embedding(attestor, alpha, 0.9))
+    gamma = chunk("gamma", "office party friday", "Gamma")
+    delta = chunk("delta", "pipeline contract renewal", "Delta")
+    dense.insert(beta, protected_embedding(attestor, beta, 0.1))
+    dense.insert(gamma, protected_embedding(attestor, gamma, 0.2))
+    dense.insert(delta, protected_embedding(attestor, delta, 0.3))
+    for item in (alpha, beta, gamma, delta):
+        lexical.insert(item)
+    he = RecordingHE()
+    retrieval = SecureRetrievalService(
+        QueryProtectionService(b"q" * 32), dense, he, lexical_index=lexical,
+        configuration=HybridRetrievalConfig(dense_k=1, lexical_k=1, fused_k=2),
+    )
+    request = RetrievalRequest("lexical-only", user(), "capital expenditure", "financebench", "research", 2)
+
+    result = retrieval.retrieve(request, (1.0, 0.0))
+
+    assert [item.chunk_id for item in result.ann_candidates] == ["alpha"]
+    assert [item.chunk_id for item in result.lexical_candidates] == ["beta"]
+    assert he.scored == {"alpha", "beta"}
+    beta_refined = next(item for item in result.refined_candidates if item.chunk_id == "beta")
+    assert beta_refined.dense_rank is not None

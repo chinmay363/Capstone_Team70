@@ -79,6 +79,14 @@ class ThresholdAnswerAccuracy(EvaluationMetric):
         return EvaluationResult("answer_threshold_accuracy", _mean(records, "judge_correct"), "ratio")
 
 
+class KeyFactAnswerAccuracy(EvaluationMetric):
+    def evaluate(self, records: list[dict]) -> EvaluationResult:
+        if not records or any("question" not in record for record in records):
+            return EvaluationResult("answer_fact_accuracy", None, "not_applicable", "NOT_APPLICABLE", "Records carry no question text.")
+        value = mean(float(scoring.is_correct_key_fact(record["answer"], record["gold_answer"], record["question"])) for record in records)
+        return EvaluationResult("answer_fact_accuracy", value, "ratio", notes="Threshold accuracy, or the answer holds >=60% of the gold's key-fact tokens (gold words not restated from the question).")
+
+
 class MeanLatency(EvaluationMetric):
     def __init__(self, key: str, name: str):
         self.key = key
@@ -115,7 +123,7 @@ class EvaluationSuite:
         self.metrics = metrics or (
             RecallAtK(), PrecisionAtK(), MeanReciprocalRank(),
             NormalizedDiscountedCumulativeGain(), ExactMatch(), MeanTokenF1(),
-            ThresholdAnswerAccuracy(), MeanLatency("timing.retrieval_s", "latency_retrieval_mean_s"),
+            ThresholdAnswerAccuracy(), KeyFactAnswerAccuracy(), MeanLatency("timing.retrieval_s", "latency_retrieval_mean_s"),
             MeanLatency("timing.generation_s", "latency_generation_mean_s"),
             MeanLatency("timing.total_s", "latency_end_to_end_mean_s"),
             P95Latency("timing.total_s", "latency_end_to_end_p95_s"),

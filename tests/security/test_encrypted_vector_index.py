@@ -214,6 +214,40 @@ def test_exact_ciphertexts_rank_correctly_even_when_dp_vectors_are_scrambled(tmp
     assert reopened.source_for("near") == DP_MIRROR and reopened.legacy_count() == 1
 
 
+def test_one_legacy_ciphertext_does_not_push_the_whole_pool_onto_the_dp_query(tmp_path: Path) -> None:
+    from hp_rag.retrieval.vector_index.encrypted_index import DP_MIRROR, EXACT
+
+    attestor = ProtectedEmbeddingAttestor(b"d" * 32)
+    faiss_index = FaissProtectedVectorIndex(DIMENSION, attestor)
+    noisy = {"near": (0.0, 0.0, 0.0, 1.0), "mid": (0.0, 0.0, 1.0, 0.0), "far": (1.0, 0.0, 0.0, 0.0), "old": (0.0, 1.0, 0.0, 0.0)}
+    exact = {"near": (0.95, 0.05, 0.0, 0.0), "mid": (0.6, 0.4, 0.0, 0.0), "far": (0.0, 0.1, 0.9, 0.0)}
+    provider = TenSEALCKKSProvider(DIMENSION)
+    encrypted = CKKSEncryptedVectorIndex(provider.scorer, tmp_path / "he")
+    for name in noisy:
+        faiss_index.insert(_chunk(name), _embedding(attestor, _chunk(name), noisy[name]))
+        if name in exact:
+            encrypted.insert(name, faiss_index.metadata_for(name).vector_id, exact[name], source=EXACT)
+        else:  # left over from before the two-track upgrade
+            encrypted.insert(name, faiss_index.metadata_for(name).vector_id, noisy[name], source=DP_MIRROR)
+    from hp_rag.domain.models import PrivacyOperation
+
+    class ScramblingPrivacy:  # DP query that points somewhere else entirely
+        def privatize(self, request_id, values):
+            return (0.0, 1.0, 0.0, 0.0), PrivacyOperation(f"dp:query:{request_id}", "test", 0.5, 0.0)
+
+    retrieval = SecureRetrievalService(
+        QueryProtectionService(b"q" * 32, vector_privacy=ScramblingPrivacy()), faiss_index, provider,
+        configuration=HybridRetrievalConfig(bm25_enabled=False, dense_k=4, fused_k=4), encrypted_index=encrypted,
+    )
+
+    result = retrieval.retrieve(_request(), (1.0, 0.0, 0.0, 0.0))
+
+    # Exact entries keep their true order under the exact encrypted query
+    # (scored with the scrambled DP query they would come out mid, far, near);
+    # the legacy entry is ranked after them and falls outside top_k=3.
+    assert [item.chunk_id for item in result.refined_candidates] == ["near", "mid", "far"]
+
+
 def test_schema_1_manifest_is_read_as_legacy_dp_mirror(tmp_path: Path) -> None:
     import json
 

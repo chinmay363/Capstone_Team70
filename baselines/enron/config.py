@@ -175,11 +175,11 @@ GEN_NUM_PREDICT = 128     # caps output tokens. The prompt already asks for
                             # that, which is exactly what drives p95 latency
                             # (7.98s) further above the mean (6.49s) than
                             # you'd expect from a genuinely short-answer task
-GEN_NUM_CTX = 4096        # explicit context window. Left unset, Ollama's
+GEN_NUM_CTX = 8192        # raised from 4096: 5 x 5000-char emails is ~6-7k tokens. explicit context window. Left unset, Ollama's
                             # default may silently truncate a long context
                             # (5 full emails, currently uncapped) instead of
                             # erroring -- worth pinning explicitly either way
-GEN_MAX_CHARS_PER_DOC = 3000  # truncates each retrieved email's text before
+GEN_MAX_CHARS_PER_DOC = 5000  # raised from 3000: in the n=30 stagewise run two gold answers sat at chars 3396 and 4483 of their email and were cut off. Truncates each retrieved email's text before
                                 # it goes into the generation prompt.
                                 # preprocess.py deliberately keeps full email
                                 # content (headers carry answers), and

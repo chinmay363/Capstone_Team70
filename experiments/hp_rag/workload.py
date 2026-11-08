@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from typing import Sequence
+from typing import Callable, Sequence
 from uuid import uuid4
 
 import faiss
@@ -27,8 +27,11 @@ from hp_rag.domain.models import ClearanceLevel, Document, PrivacyBudget, Privac
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.exceptions import ConfigurationError
+from evaluation.enron import scoring as answer_scoring
+from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepository, MonitoringService, ObservabilityService
 from experiments.hp_rag.ablations import AblationMetric, AblationResult, AblationResultRepository, build_recorded_result
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
+from hp_rag.generation.privacy import OutputSanitizer
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, InMemoryUserRepository
 from hp_rag.ingestion import ChunkingConfiguration, DocumentIngestionService, TextChunker
@@ -36,7 +39,9 @@ from hp_rag.kma import InMemoryProtectedKeyRepository, KeyManagementService, Loc
 from hp_rag.policy import AuthorizationGrantIssuer, InMemoryPolicyRepository, PolicyAssignmentConfiguration, PolicyAssignmentService, PolicyEnforcementPoint, PolicyInformationPoint, RuleBasedPolicyEngine
 from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPrivacyConfiguration, EmbeddingPrivacyService, OpenDPEmbeddingPrivacyProvider, OpenDPOutputPrivacyProvider, OutputPrivacyConfiguration, PrivacyBudgetManager, ProtectedEmbeddingAttestor
 from hp_rag.query_protection import QueryProtectionService
-from hp_rag.retrieval import ContextReconstructionService, SecureRetrievalService
+from hp_rag.privacy.query import OpenDPQueryVectorPrivacy
+from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
+from hp_rag.retrieval.vector_index.encrypted_index import EXACT, CKKSEncryptedVectorIndex, unit_vector
 from hp_rag.vector_index import FaissProtectedVectorIndex
 
 
@@ -172,15 +177,56 @@ def _ingestion() -> DocumentIngestionService:
 
 
 def _f1(answer: str, gold: str) -> float:
-    actual, expected = answer.lower().split(), gold.lower().split()
-    if not actual or not expected:
-        return 0.0
-    overlap = len(set(actual) & set(expected))
-    return 2 * overlap / (len(actual) + len(expected))
+    # Same SQuAD-style scoring as the E0 baseline (lowercase, strip punctuation
+    # and articles, multiset overlap), so E0 and E4/E5 F1 are comparable.
+    return answer_scoring.f1_score(answer, gold)
 
 
-def _ranking(gold: str, candidates: Sequence[str], top_k: int) -> tuple[float, float, float, float]:
-    rank = next((position for position, value in enumerate(candidates, 1) if value == gold), None)
+def _exact(answer: str, gold: str) -> float:
+    return float(answer_scoring.exact_match(answer, gold))
+
+
+def _correct(answer: str, gold: str) -> float:
+    return float(answer_scoring.is_correct(answer, gold))
+
+
+_GOLD_SANITIZER = OutputSanitizer(100_000)
+
+
+def _key_fact_correct(answer: str, gold: str, question: str) -> float:
+    return float(answer_scoring.is_correct_key_fact(answer, gold, question))
+
+
+def _baseline_generation_options() -> dict[str, float | int]:
+    """The E0 baseline's generation settings, so E4/E5 differ only by privacy."""
+    from baselines.enron import config as baseline
+    return {"temperature": baseline.LLM_TEMPERATURE, "num_predict": baseline.GEN_NUM_PREDICT, "num_ctx": baseline.GEN_NUM_CTX}
+
+
+def _neighbor_lookup(chunks) -> Callable[[str], tuple[str, ...]]:
+    """chunk_id -> (previous, itself, next) chunk ids of the same document, in order."""
+    by_document: dict[str, list] = {}
+    for chunk in chunks:
+        by_document.setdefault(chunk.document_id, []).append(chunk)
+    windows: dict[str, tuple[str, ...]] = {}
+    for items in by_document.values():
+        ordered = [chunk.chunk_id for chunk in sorted(items, key=lambda item: item.chunk_index)]
+        for position, chunk_id in enumerate(ordered):
+            windows[chunk_id] = tuple(ordered[max(0, position - 1):position + 2])
+    return lambda chunk_id: windows.get(chunk_id, (chunk_id,))
+
+
+def _redacted_gold(gold: str) -> str:
+    """The gold answer after the same output sanitizer the pipeline applies, so
+    a correctly redacted answer ("[REDACTED:phone]") is not scored as wrong."""
+    review = _GOLD_SANITIZER.review(gold)
+    return review.sanitized_response or gold
+
+
+def _ranking(gold: str | frozenset[str], candidates: Sequence[str], top_k: int) -> tuple[float, float, float, float]:
+    # Any chunk of the gold document counts as a hit (a long email can span chunks).
+    targets = frozenset({gold}) if isinstance(gold, str) else gold
+    rank = next((position for position, value in enumerate(candidates, 1) if value in targets), None)
     if rank is None or rank > top_k:
         return 0.0, 0.0, 0.0, 0.0
     return 1.0, 1.0 / top_k, 1.0 / rank, 1.0 / np.log2(rank + 1)
@@ -201,7 +247,15 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         client.make_bucket(minio_bucket)
     user = User("phase21-researcher", Role("researcher"), "research", ClearanceLevel.L4, frozenset({dataset}), "research", "active")
     grants = AuthorizationGrantIssuer(secrets.token_bytes(32))
-    pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants)
+    # E5 = E4 plus the tamper-evident audit store: every authorization, retrieval,
+    # reconstruction and generation event is written to a hash-chained audit log,
+    # as in the production composition, so its overhead shows up in E5 latency.
+    audit_root = TemporaryDirectory(prefix="hp-rag-phase21-audit-") if variant_id == "full_hp_rag" else None
+    observability = ObservabilityService(
+        AuditService(AuditIntegrityService(FileAuditRepository(Path(audit_root.name) / "audit.jsonl")), secrets.token_bytes(32)),
+        MonitoringService(),
+    ) if audit_root is not None else None
+    pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants, observability)
     policies = InMemoryPolicyRepository()
     if telemetry is not None:
         telemetry.current_stage = "ingestion_chunk_processing"
@@ -323,8 +377,44 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         # before it is used, mirroring how a real client refreshes an
         # expiring credential rather than reusing one stale token throughout.
         iam = IAMService(InMemoryUserRepository((user,)), HMACTokenCodec(secrets.token_bytes(32), "phase21", timedelta(minutes=5)))
-        secure_retrieval = SecureRetrievalService(QueryProtectionService(secrets.token_bytes(32)), protected_index, he) if use_he and protected_index and he else None
-        context = ContextReconstructionService(iam, secure_retrieval, pep, storage, policies) if secure_retrieval else None
+        # Query DP mirrors production (HP_RAG_DP_QUERY_EPSILON, clip 1, replace-one
+        # sensitivity 2): FAISS only ever sees the noised query.
+        query_epsilon = float(os.environ.get("HP_RAG_DP_QUERY_EPSILON", "1.0"))
+        query_privacy = OpenDPQueryVectorPrivacy(query_epsilon, 1.0, 2.0) if use_dp else None
+        secure_retrieval = None
+        if use_he and protected_index and he:
+            # Same two-track retrieval as hp_rag.orchestration.composition:
+            # FAISS(DP) + BM25 candidates, policy check before search, then CKKS
+            # scoring of exact unit vectors against the encrypted exact query.
+            if telemetry is not None:
+                telemetry.current_stage = "encrypted_index_build"
+            encrypted_started = time.perf_counter()
+            encrypted_index = CKKSEncryptedVectorIndex(he.scorer)
+            for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
+                encrypted_index.insert(chunk.chunk_id, protected_index.metadata_for(chunk.chunk_id).vector_id, unit_vector(embedding.values), source=EXACT)
+            lexical_index = BM25LexicalIndex()
+            for chunk in chunks:
+                lexical_index.insert(chunk)
+            if telemetry is not None:
+                telemetry.record_timing("encrypted_index_build", time.perf_counter() - encrypted_started)
+            secure_retrieval = SecureRetrievalService(
+                QueryProtectionService(secrets.token_bytes(32), vector_privacy=query_privacy), protected_index, he,
+                lexical_index=lexical_index,
+                configuration=HybridRetrievalConfig(
+                    dense_k=int(os.environ.get("HP_RAG_RETRIEVAL_DENSE_K", "25")),
+                    he_full_scan_max_chunks=int(os.environ.get("HP_RAG_HE_FULL_SCAN_MAX_CHUNKS", "0") or "0"),
+                ),
+                encrypted_index=encrypted_index,
+                observability=observability,
+            )
+        # Context widening for generation (HP_RAG_EVAL_NEIGHBOR_TOP, default 0 = off):
+        # for the top N retrieved chunks, also give the model the chunk before and
+        # after it in the same email. Retrieval metrics are unaffected.
+        neighbor_top = int(os.environ.get("HP_RAG_EVAL_NEIGHBOR_TOP", "0") or "0")
+        context = ContextReconstructionService(
+            iam, secure_retrieval, pep, storage, policies, observability,
+            chunk_neighbors=_neighbor_lookup(chunks) if neighbor_top > 0 else None, neighbor_top=neighbor_top,
+        ) if secure_retrieval else None
         # Same sizing rationale as the embedding budget above: one output-DP release
         # consumes configuration.epsilon per generated answer, so the total must cover
         # every workload item, not a fixed constant sized for an earlier small smoke
@@ -336,7 +426,10 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", output_budget_total, delta_limit=0.0),))
         response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, output_privacy_configuration)
         timed_response_privacy = _TimedResponsePrivacy(response_privacy, telemetry) if telemetry is not None else response_privacy
-        generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model or ""), timed_response_privacy) if context and generation_model else None
+        generation = GenerationService(context, OllamaLLMProvider(ollama_base_url, generation_model or "", concise=os.environ.get("HP_RAG_EVAL_CONCISE_ANSWERS", "1") != "0", options=_baseline_generation_options()), timed_response_privacy, observability) if context and generation_model else None
+        released_count = 0
+        released_f1: list[float] = []
+        released_correct_ra: list[float] = []
         for position, item in enumerate(workload):
             if telemetry is not None:
                 telemetry.current_stage = "query_embedding"
@@ -366,45 +459,66 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                 generation_started = time.perf_counter(); generated = generation.generate(request, credential, vector); generation_s = time.perf_counter() - generation_started
                 if telemetry is not None:
                     telemetry.record_timing("ollama_generation_pprg_path", generation_s)
-                answer_f1 = _f1(generated.response, item.answer); exact = float(generated.response.strip().lower() == item.answer.strip().lower())
+                answer_f1 = _f1(generated.response, item.answer); exact = _exact(generated.response, item.answer); correct = _correct(generated.response, item.answer)
+                redacted_gold = _redacted_gold(item.answer)
+                correct_kf = _key_fact_correct(generated.response, item.answer, item.question); correct_ra = _key_fact_correct(generated.response, redacted_gold, item.question); f1_ra = _f1(generated.response, redacted_gold)
+                # Withheld-by-output-DP answers count as wrong above; also report how often the gate released.
+                released_count += int(generated.release_outcome == "released")
+                if generated.release_outcome == "released":
+                    released_f1.append(answer_f1)
+                    released_correct_ra.append(correct_ra)
                 # SecureRetrievalService intentionally does not expose its internal
                 # CKKS timing.  Do not turn that absence into a misleading zero.
                 he_s = None
+            elif use_he and secure_retrieval is not None:
+                # E3: the full two-track retrieval (query DP + CKKS exact scoring), no generation.
+                if telemetry is not None:
+                    telemetry.current_stage = "ckks_refinement"
+                request = RetrievalRequest(f"phase21-{position}", user, item.question, dataset, "research", top_k)
+                he_started = time.perf_counter(); protected = secure_retrieval.retrieve(request, vector); he_s = time.perf_counter() - he_started
+                if telemetry is not None:
+                    telemetry.record_timing("ckks_refinement", he_s)
+                candidate_ids = [candidate.chunk_id for candidate in protected.refined_candidates]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = correct = correct_kf = correct_ra = f1_ra = 0.0
             elif use_dp:
+                # E2: FAISS over DP-noised vectors with a DP-noised query (no HE re-rank).
                 if telemetry is not None:
                     telemetry.current_stage = "faiss_retrieval"
-                candidates = protected_index.search(vector, top_k)
-                if he:
-                    if telemetry is not None:
-                        telemetry.current_stage = "ckks_refinement"
-                    he_started = time.perf_counter(); candidates = he.refine_candidates(vector, protected_index.candidate_vectors(candidates), top_k); he_s = time.perf_counter() - he_started
-                    if telemetry is not None:
-                        telemetry.record_timing("ckks_refinement", he_s)
-                candidate_ids = [candidate.chunk_id for candidate in candidates]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = 0.0
+                search_vector = query_privacy.privatize(f"phase21-{position}", tuple(vector))[0] if query_privacy else vector
+                candidates = protected_index.search(search_vector, top_k)
+                candidate_ids = [candidate.chunk_id for candidate in candidates]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = correct = correct_kf = correct_ra = f1_ra = 0.0
             else:
                 if telemetry is not None:
                     telemetry.current_stage = "faiss_retrieval"
                 query = np.asarray([vector], dtype="float32"); faiss.normalize_L2(query); _, rows = raw_index.search(query, top_k)
-                candidate_ids = [raw_ids[row] for row in rows[0] if row >= 0]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = 0.0
+                candidate_ids = [raw_ids[row] for row in rows[0] if row >= 0]; reconstruction_s = generation_s = 0.0; answer_f1 = exact = correct = correct_kf = correct_ra = f1_ra = 0.0
             if variant_id not in {"baseline_abe_dp_he_pprg", "full_hp_rag"}:
                 retrieval_s = time.perf_counter() - retrieval_started
                 if telemetry is not None:
                     telemetry.record_timing("faiss_retrieval", retrieval_s)
-            gold = next(chunk.chunk_id for chunk in chunks if chunk.document_id == item.document.document_id)
+            gold = frozenset(chunk.chunk_id for chunk in chunks if chunk.document_id == item.document.document_id)
             recall, precision, mrr, ndcg = _ranking(gold, candidate_ids, top_k)
-            records.append({"retrieval_recall_at_k": recall, "retrieval_precision_at_k": precision, "retrieval_mrr": mrr, "retrieval_ndcg_at_k": ndcg, "answer_exact_match": exact, "answer_token_f1": answer_f1, "latency_retrieval_s": retrieval_s, "latency_generation_s": generation_s, "latency_end_to_end_s": time.perf_counter() - query_started, "latency_he_s": he_s, "latency_reconstruction_s": reconstruction_s})
+            records.append({"retrieval_recall_at_k": recall, "retrieval_precision_at_k": precision, "retrieval_mrr": mrr, "retrieval_ndcg_at_k": ndcg, "answer_exact_match": exact, "answer_token_f1": answer_f1, "answer_threshold_accuracy": correct, "answer_fact_accuracy": correct_kf, "answer_fact_accuracy_redaction_aware": correct_ra, "answer_token_f1_redaction_aware": f1_ra, "latency_retrieval_s": retrieval_s, "latency_generation_s": generation_s, "latency_end_to_end_s": time.perf_counter() - query_started, "latency_he_s": he_s, "latency_reconstruction_s": reconstruction_s})
             if telemetry is not None:
                 telemetry.record_timing("end_to_end_query", records[-1]["latency_end_to_end_s"])
         if telemetry is not None:
             telemetry.current_stage = "cleanup"
         for record in records[:len(chunks)]:
             repository.delete(record.metadata.chunk_id); kma.revoke_key(record.metadata.encryption_key_id, "phase21_cleanup"); kma.destroy_key(record.metadata.encryption_key_id, "phase21_cleanup")
+    audit_events = 0
+    if audit_root is not None:
+        audit_file = Path(audit_root.name) / "audit.jsonl"
+        audit_events = sum(1 for _ in audit_file.open(encoding="utf-8")) if audit_file.is_file() else 0
+        audit_root.cleanup()
     measured = records[len(chunks):]
     avg = lambda name: sum(float(item[name]) for item in measured) / len(measured)
     metrics = [AblationMetric("retrieval_recall_at_k", avg("retrieval_recall_at_k"), "ratio"), AblationMetric("retrieval_precision_at_k", avg("retrieval_precision_at_k"), "ratio"), AblationMetric("retrieval_mrr", avg("retrieval_mrr"), "ratio"), AblationMetric("retrieval_ndcg_at_k", avg("retrieval_ndcg_at_k"), "ratio"), AblationMetric("retrieval_latency", avg("latency_retrieval_s"), "seconds"), AblationMetric("embedding_latency", embedding_s, "seconds"), AblationMetric("embedding_dimension", embedded.embeddings[0].metadata.dimension, "dimensions"), AblationMetric("storage_bytes", encrypted_bytes, "bytes")]
     if use_dp and privacy_budget and variant_id not in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics.append(AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed, "epsilon"))
     if use_he and variant_id not in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics.append(AblationMetric("he_latency", avg("latency_he_s"), "seconds"))
-    if variant_id in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics += [AblationMetric("answer_exact_match", avg("answer_exact_match"), "ratio"), AblationMetric("answer_token_f1", avg("answer_token_f1"), "ratio"), AblationMetric("generation_latency", avg("latency_generation_s"), "seconds"), AblationMetric("context_reconstruction_latency", avg("latency_reconstruction_s"), "seconds"), AblationMetric("end_to_end_latency", avg("latency_end_to_end_s"), "seconds"), AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed + output_budget.available(f"output:{dataset}").epsilon_consumed, "epsilon")]
+    if variant_id in {"baseline_abe_dp_he_pprg", "full_hp_rag"}: metrics += [AblationMetric("answer_exact_match", avg("answer_exact_match"), "ratio"), AblationMetric("answer_token_f1", avg("answer_token_f1"), "ratio"), AblationMetric("answer_threshold_accuracy", avg("answer_threshold_accuracy"), "ratio", notes="Same is_correct rule as the E0 baseline (normalized exact, short-gold recall, or F1 >= threshold)."), AblationMetric("answer_fact_accuracy", avg("answer_fact_accuracy"), "ratio", notes="Same key-fact rule as the E0 baseline."), AblationMetric("answer_fact_accuracy_redaction_aware", avg("answer_fact_accuracy_redaction_aware"), "ratio", notes="Key-fact accuracy against the gold answer passed through the same output sanitizer."), AblationMetric("answer_token_f1_redaction_aware", avg("answer_token_f1_redaction_aware"), "ratio", notes="Token F1 against the sanitized gold answer."), AblationMetric("generation_latency", avg("latency_generation_s"), "seconds"), AblationMetric("context_reconstruction_latency", avg("latency_reconstruction_s"), "seconds"), AblationMetric("end_to_end_latency", avg("latency_end_to_end_s"), "seconds"), AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed + output_budget.available(f"output:{dataset}").epsilon_consumed, "epsilon"), AblationMetric("legitimate_answer_retention_rate", released_count / max(1, len(workload)), "ratio", notes="Share of answers the output-DP release gate released.")]
+    if audit_root is not None: metrics.append(AblationMetric("audit_events_recorded", audit_events, "events", notes="Hash-chained audit records written during the E5 run."))
+    if variant_id in {"baseline_abe_dp_he_pprg", "full_hp_rag"} and released_f1:
+        metrics.append(AblationMetric("answer_token_f1_released", sum(released_f1) / len(released_f1), "ratio", notes="Token F1 over answers the output-DP gate released (withheld answers excluded)."))
+        metrics.append(AblationMetric("answer_fact_accuracy_released_redaction_aware", sum(released_correct_ra) / len(released_correct_ra), "ratio", notes="Redaction-aware key-fact accuracy over released answers only."))
     return build_recorded_result(variant_id, f"phase21_{variant_id}_{uuid4().hex[:10]}", dataset, dataset_version, len(workload), metrics, tuple(records[len(chunks):]), notes="Bounded real-provider workload; plaintext and secrets were not persisted in the result artifact.")
 
 
