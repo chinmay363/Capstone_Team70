@@ -10,6 +10,7 @@ from hp_rag.domain.models import ContextCitation, DocumentChunk, GenerationReque
 from hp_rag.audit import ObservabilityService
 from hp_rag.interfaces.providers import LLMProvider
 from hp_rag.retrieval import ContextReconstructionService
+from hp_rag.retrieval.service import ProtectedRetrieval
 from hp_rag.generation.privacy import ResponsePrivacyService
 from hp_rag.reranking import AuthorizationSafeReranker
 
@@ -38,13 +39,26 @@ class GenerationService:
         request: RetrievalRequest,
         credential: str,
         query_vector: Sequence[float],
+        *,
+        retrieval: ProtectedRetrieval | None = None,
     ) -> GenerationResult:
+        """Generate from authorized context only.
+
+        ``retrieval`` lets a caller that already ran protected retrieval for this
+        exact request reuse it instead of searching twice. It carries candidate
+        references only: the context is still authenticated, bound to the
+        request, authorized chunk by chunk by the PEP and decrypted through the
+        KMA inside ``reconstruct``, so passing it cannot widen access.
+        """
         try:
-            reconstructed = self._context_reconstruction.retrieve_and_reconstruct(
-                request,
-                credential,
-                query_vector,
-            )
+            if retrieval is None:
+                reconstructed = self._context_reconstruction.retrieve_and_reconstruct(
+                    request,
+                    credential,
+                    query_vector,
+                )
+            else:
+                reconstructed = self._context_reconstruction.reconstruct(request, credential, retrieval)
         except Exception as exc:
             self._record("LLM_GENERATION", "failure", request, error_type=type(exc).__name__)
             raise

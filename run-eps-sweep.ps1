@@ -11,6 +11,9 @@ param(
     [int]$Seed = 42,
     [string]$Out = "results/stagewise/eps-sweep-n30",
     [string]$Baseline = "results/stagewise/final-n30-v6",
+    [double]$BaselineEpsilon = 1,
+    [string]$Title = "Output-DP epsilon sweep",
+    [string]$IndexDir = "index/stagewise_enron_e0",
     [int]$HeFullScan = 500,
     [int]$NeighborTop = 0,
     [string]$GenerationModel = "qwen2.5:7b-instruct",
@@ -32,8 +35,9 @@ foreach ($e in ($Epsilons -split ",")) {
         Write-Host "Output eps $e, run $r of $Repeats : E4 (n=$N) -> $root" -ForegroundColor Green
         python -m evaluation.stagewise.runner --dataset enron --stage E4 --run-protected --n $N --seed $Seed `
             --embedding-provider ollama --embedding-model $EmbeddingModel --ollama-base-url $env:HP_RAG_OLLAMA_BASE_URL `
-            --generation-model $GenerationModel --output-root $root
+            --generation-model $GenerationModel --output-root $root --index-dir $IndexDir
     }
 }
 Remove-Item Env:HP_RAG_OUTPUT_DP_EPSILON
-python scripts\diagnostics\summarize_eps_sweep.py --baseline $Baseline --sweep $Out
+# -BaselineEpsilon: the output epsilon the -Baseline runs used (v7 used 3). -Title: e.g. "Neighbour context (top 2)".
+python scripts\diagnostics\summarize_eps_sweep.py --baseline $Baseline --baseline-epsilon $BaselineEpsilon --title $Title --sweep $Out

@@ -44,7 +44,21 @@ SPLITS = ["train", "dev", "test"]
 # -- so None is reasonable even while iterating. Only drop this to a few
 # thousand if you're on CPU-only and want faster turnaround while debugging.
 # ==========================================================
-MAX_DOCS = 500  # subsampled for a faster embedding pass; was None (full 73,772-doc corpus)
+# ENRON_BASELINE_MAX_DOCS overrides it for a larger run: a number, or "all"/"0"
+# for the full corpus. Build the larger index in a NEW ENRON_BASELINE_INDEX_DIR.
+def _max_docs(raw: str | None, default: int | None) -> int | None:
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip().lower()
+    if value in {"all", "none", "0"}:
+        return None
+    count = int(value)
+    if count < 0:
+        raise ValueError("ENRON_BASELINE_MAX_DOCS must be positive, 0 or 'all'.")
+    return count
+
+
+MAX_DOCS = _max_docs(os.environ.get("ENRON_BASELINE_MAX_DOCS"), 500)  # default 500: subsampled for a faster embedding pass (full corpus: 73,772 docs)
 
 # ==========================================================
 # Embedding model

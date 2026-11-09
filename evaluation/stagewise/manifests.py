@@ -41,12 +41,12 @@ class EvaluationManifest:
         return {**self.payload(), "manifest_sha256": self.manifest_sha256, "created_at_utc": self.created_at_utc or datetime.now(timezone.utc).isoformat()}
 
 
-def build_enron_manifest(n: int, seed: int, *, data_dir: Path | None = None, split: str = "dev") -> EvaluationManifest:
+def build_enron_manifest(n: int, seed: int, *, data_dir: Path | None = None, split: str = "dev", metadata_path: Path | None = None) -> EvaluationManifest:
     if n < 1: raise ValueError("Enron manifest size must be positive.")
     root = data_dir or Path(enron_config.DATA_DIR)
     raw = (root / f"{split}_qa.json").read_bytes()
     records = json.loads(raw)
-    indexed = {item["doc_id"] for item in json.loads((Path(enron_config.METADATA_PATH)).read_text(encoding="utf-8"))}
+    indexed = {item["doc_id"] for item in json.loads(Path(metadata_path or enron_config.METADATA_PATH).read_text(encoding="utf-8"))}
     eligible = [item for item in records if item["gold_doc_id"] in indexed]
     random.Random(seed).shuffle(eligible)
     selected = eligible[:n]

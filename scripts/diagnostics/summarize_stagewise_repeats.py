@@ -27,6 +27,22 @@ COLUMNS = (
     ("end_to_end_latency_seconds", "End-to-end s"),
 )
 
+# Second table: the leakage, access-control and cost-breakdown metrics (printed
+# only when at least one run reports them, e.g. a multi-user run).
+EXTRA_COLUMNS = (
+    ("retrieval_recall_at_k_chance", "Recall@5 by chance"),
+    ("cross_user_candidates_per_query", "Other-mailbox docs in top-k"),
+    ("unauthorized_denial_rate", "PEP denial (probe)"),
+    ("pdp_bypass_denied_by_cpabe_rate", "CP-ABE denial (PDP bypassed)"),
+    ("unauthorized_plaintext_exposure_rate", "Unauthorized exposure"),
+    ("sensitive_information_leakage_rate", "PII leak after PPRG"),
+    ("raw_output_pii_exposure_rate", "PII in raw LLM output"),
+    ("context_reconstruction_latency_seconds", "Authz + decrypt s"),
+    ("llm_latency_seconds", "LLM s"),
+    ("pprg_latency_seconds", "PPRG s"),
+    ("decrypted_items_per_query", "Chunks decrypted"),
+)
+
 
 # The independent E0 baseline reports latency under its own names.
 FALLBACKS = {
@@ -36,7 +52,7 @@ FALLBACKS = {
 
 
 def collect(folders: list[Path], dataset: str = "enron") -> dict[str, dict[str, list[float]]]:
-    values: dict[str, dict[str, list[float]]] = {stage: {name: [] for name, _ in COLUMNS} for stage in STAGES}
+    values: dict[str, dict[str, list[float]]] = {stage: {name: [] for name, _ in COLUMNS + EXTRA_COLUMNS} for stage in STAGES}
     for folder in folders:
         for stage in STAGES:
             path = folder / dataset / f"{stage}.json"
@@ -45,7 +61,7 @@ def collect(folders: list[Path], dataset: str = "enron") -> dict[str, dict[str, 
             artifact = json.loads(path.read_text(encoding="utf-8"))
             if artifact.get("run_status") != "COMPLETED":
                 continue
-            for name, _ in COLUMNS:
+            for name, _ in COLUMNS + EXTRA_COLUMNS:
                 metrics = artifact.get("metrics", {})
                 metric = metrics.get(name) or {}
                 for alternative in FALLBACKS.get(name, ()):
@@ -73,6 +89,12 @@ def markdown(values: dict[str, dict[str, list[float]]], runs: int) -> str:
     for stage in STAGES:
         counts = [len(v) for v in values[stage].values() if v]
         lines.append(f"| {stage} | " + " | ".join(cell(values[stage][name]) for name, _ in COLUMNS) + f" | {max(counts) if counts else 0} |")
+    if any(values[stage][name] for stage in STAGES for name, _ in EXTRA_COLUMNS):
+        lines += ["", "## Leakage, access control and cost breakdown", "",
+                  "| Stage | " + " | ".join(label for _, label in EXTRA_COLUMNS) + " |",
+                  "|---|" + "---:|" * len(EXTRA_COLUMNS)]
+        for stage in STAGES:
+            lines.append(f"| {stage} | " + " | ".join(cell(values[stage][name]) for name, _ in EXTRA_COLUMNS) + " |")
     return "\n".join(lines) + "\n"
 
 

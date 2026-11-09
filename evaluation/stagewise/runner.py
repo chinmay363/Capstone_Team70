@@ -40,6 +40,13 @@ _METRIC_UNITS = {
     "legitimate_answer_retention_rate": "ratio", "sensitive_information_leakage_rate": "ratio", "adversarial_extraction_success_rate": "ratio", "blocked_unsafe_response_rate": "ratio", "pprg_false_positive_block_rate": "ratio", "pprg_latency_overhead_seconds": "seconds",
     "audit_event_coverage": "ratio", "audit_chain_verification_success": "ratio", "tamper_detection_rate": "ratio", "audit_logging_latency_overhead_seconds": "seconds", "privacy_budget_events_captured": "ratio",
     "post_deletion_retrieval_rate": "ratio", "post_deletion_decryption_success_rate": "ratio", "stale_index_reference_rate": "ratio", "deletion_latency_seconds": "seconds",
+    "retrieval_recall_at_k_chance": "ratio", "query_embedding_latency_seconds": "seconds", "cross_user_candidates_per_query": "documents",
+    "corpus_documents": "documents", "corpus_chunks": "chunks", "ingestion_total_seconds": "seconds",
+    "candidate_decryption_latency_seconds": "seconds", "decrypted_items_per_query": "chunks", "retrieval_path_unauthorized_attempts_per_query": "chunks",
+    "grant_replay_denial_rate": "ratio", "pdp_bypass_denial_rate": "ratio", "pdp_bypass_denied_by_cpabe_rate": "ratio", "probe_latency_seconds": "seconds",
+    "pre_search_excluded_per_query": "chunks", "he_full_scan_max_chunks": "chunks",
+    "release_gate_withheld_rate": "ratio", "no_authorized_source_rate": "ratio", "pprg_redaction_rate": "ratio", "raw_output_pii_exposure_rate": "ratio",
+    "llm_latency_seconds": "seconds", "audit_events_recorded": "events",
     "retrieval_latency_seconds": "seconds", "retrieval_search_latency_seconds": "seconds", "authorization_latency_seconds": "seconds", "decryption_latency_seconds": "seconds", "context_reconstruction_latency_seconds": "seconds", "pprg_latency_seconds": "seconds", "audit_latency_seconds": "seconds", "generation_latency_seconds": "seconds", "end_to_end_latency_seconds": "seconds", "latency_end_to_end_mean_s": "seconds", "latency_end_to_end_p95_s": "seconds", "latency_p95_seconds": "seconds", "process_cpu_time": "seconds",
 }
 
@@ -163,7 +170,7 @@ def _run_enron_e0(manifest: EvaluationManifest, output_root: Path, generation_mo
     from baselines.enron import config as enron_config
     configured = {name: getattr(enron_config, name) for name in ("LLM_MODEL", "EMBEDDING_PROVIDER", "EMBEDDING_MODEL", "OLLAMA_BASE_URL", "RESULTS_DIR", "INDEX_DIR", "FAISS_INDEX_PATH", "METADATA_PATH", "EMBEDDINGS_PATH", "INDEX_MANIFEST_PATH", "BM25_INDEX_PATH", "CONTENT_CLUSTERS_PATH")}
     run_name = f"stagewise_enron_e0_n{len(manifest.question_ids)}_seed{manifest.seed}"
-    selected_index = index_dir or Path("index") / "stagewise_enron" / embedding_provider / hashlib.sha256(embedding_model.encode()).hexdigest()[:12]
+    selected_index = index_dir or _default_enron_index_dir(embedding_provider, embedding_model)
     _require_enron_stagewise_index(selected_index, embedding_provider, embedding_model, ollama_base_url)
     try:
         enron_config.LLM_MODEL = generation_model
@@ -184,6 +191,10 @@ def _run_enron_e0(manifest: EvaluationManifest, output_root: Path, generation_mo
     metrics = _reserved_metrics(Stage.E0, status="NOT_MEASURED", reason="Not emitted by the independent Enron baseline.")
     for name, item in observed.items():
         metrics[name] = _metric(item["metric_value"], item["unit"], item.get("status", "AVAILABLE"), item.get("notes"))
+    cross_user = payload.get("summary", {}).get("avg_cross_user_leakage_per_query")
+    if cross_user is not None:
+        # Same quantity the multi-user E1-E5 runs report: other-mailbox emails in the top-k.
+        metrics["cross_user_candidates_per_query"] = _metric(float(cross_user), "documents", "AVAILABLE", "Other-mailbox emails in E0's top-k (shared multi-user index, no access control).")
     return _base_artifact("enron", Stage.E0, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": embedding_provider, "embedding_model": embedding_model, "embedding_dimension": manifest_value.get("embedding_dimension"), "generator_provider": "ollama", "generator_model": generation_model, "ollama_base_url": ollama_base_url, "retrieval_backend": "hybrid", "dense_k": 20, "lexical_k": 20, "fused_k": 5, "bm25_enabled": True, "fusion_method": "reciprocal_rank_fusion", "top_k": 5, "reranker_enabled": False, "reranker_model": None, "calculator_enabled": False, "retrieval_mode": "multi_user", "chunking": "full email"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
 
 
@@ -253,31 +264,91 @@ def _eval_max_words() -> int:
     return int(os.environ.get("HP_RAG_EVAL_MAX_WORDS", "100000") or "100000")
 
 
+def _eval_corpus_settings() -> dict[str, Any]:
+    """E1-E5 corpus and access-control options for the protected workload.
+
+    HP_RAG_EVAL_CORPUS        gold (default: only the questions' gold emails) or
+                              e0 (also every email in E0's index, so E1-E5 search
+                              the same corpus as E0)
+    HP_RAG_EVAL_CORPUS_MAX_DOCS  cap on extra E0 emails (default: all of them)
+    HP_RAG_EVAL_MULTI_USER    1 = label each email with its mailbox and ask each
+                              question as that mailbox's owner (leakage metrics)
+    HP_RAG_EVAL_DECRYPT_CANDIDATES  1 = E1-E3 also authorize + decrypt their
+                              top-k (default: on in multi-user mode)
+    HP_RAG_EVAL_LOG_ANSWERS   1 = write <stage>_answers.jsonl beside the stage
+                              result (plaintext questions/answers; keep private)
+    """
+    corpus = (os.environ.get("HP_RAG_EVAL_CORPUS", "gold") or "gold").strip().lower()
+    if corpus not in {"gold", "e0"}:
+        raise ValueError("HP_RAG_EVAL_CORPUS must be 'gold' or 'e0'.")
+    max_docs = os.environ.get("HP_RAG_EVAL_CORPUS_MAX_DOCS", "").strip()
+    multi_user = os.environ.get("HP_RAG_EVAL_MULTI_USER", "0").strip().lower() in {"1", "true", "yes", "on"}
+    decrypt = os.environ.get("HP_RAG_EVAL_DECRYPT_CANDIDATES", "").strip().lower()
+    return {
+        "corpus": corpus,
+        "corpus_max_docs": int(max_docs) if max_docs else None,
+        "multi_user": multi_user,
+        "decrypt_candidates": multi_user if not decrypt else decrypt in {"1", "true", "yes", "on"},
+        "log_answers": os.environ.get("HP_RAG_EVAL_LOG_ANSWERS", "0").strip().lower() in {"1", "true", "yes", "on"},
+    }
+
+
+def _default_enron_index_dir(embedding_provider: str, embedding_model: str) -> Path:
+    return Path("index") / "stagewise_enron" / embedding_provider / hashlib.sha256(embedding_model.encode()).hexdigest()[:12]
+
+
 def _run_protected(dataset: str, stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str,
-                   embedding_provider: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
+                   embedding_provider: str, embedding_model: str, ollama_base_url: str, index_dir: Path | None = None) -> tuple[dict[str, Any], list[str]]:
     variants = {Stage.E1: "baseline_abe", Stage.E2: "baseline_abe_dp", Stage.E3: "baseline_abe_dp_he", Stage.E4: "baseline_abe_dp_he_pprg", Stage.E5: "full_hp_rag"}
     if embedding_provider != "ollama":
         raise RuntimeError("Protected stages require --embedding-provider ollama; no provider substitution is permitted.")
     required = ("HP_RAG_MINIO_ENDPOINT", "HP_RAG_MINIO_BUCKET", "HP_RAG_MINIO_ACCESS_KEY", "HP_RAG_MINIO_SECRET_KEY", "HP_RAG_OPENABE_IMAGE")
     missing = [name for name in required if not os.environ.get(name)]
     if missing: raise RuntimeError("Missing protected experiment providers: " + ", ".join(missing))
-    from experiments.hp_rag.workload import load_enron_workload_for_question_ids, run_real_variant
-    if dataset == "enron": workload, version = load_enron_workload_for_question_ids(Path("baselines/enron/data"), manifest.question_ids, _eval_max_words()), "enron_qa_0922"
+    from experiments.hp_rag.workload import load_enron_corpus_documents, load_enron_workload_for_question_ids, run_real_variant
+    settings = _eval_corpus_settings()
+    corpus: tuple = ()
+    if dataset == "enron":
+        workload, version = load_enron_workload_for_question_ids(Path("baselines/enron/data"), manifest.question_ids, _eval_max_words()), "enron_qa_0922"
+        if settings["corpus"] == "e0":
+            metadata_path = (index_dir or _default_enron_index_dir(embedding_provider, embedding_model)) / "enron_metadata.json"
+            if not metadata_path.is_file():
+                raise FileNotFoundError(f"HP_RAG_EVAL_CORPUS=e0 needs E0's index metadata at {metadata_path}; pass --index-dir.")
+            corpus = load_enron_corpus_documents(metadata_path, settings["corpus_max_docs"], _eval_max_words())
     else:
+        if settings["corpus"] != "gold" or settings["multi_user"]:
+            raise RuntimeError("The matched corpus and multi-user options are implemented for Enron only.")
         from experiments.hp_rag.financebench_workload import load_financebench_workload_for_question_ids
         workload, version = load_financebench_workload_for_question_ids(Path("data/financebench"), manifest.question_ids), "financebench_evidence"
     authority_directory = _stagewise_openabe_authority_directory()
     print(f"Stagewise OpenABE authority directory: {authority_directory}")
     storage_prefix = _stagewise_storage_prefix(dataset, stage, manifest)
-    result = run_real_variant(variants[stage], workload, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model if stage in {Stage.E4, Stage.E5} else None, minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=authority_directory, top_k=5, storage_prefix=storage_prefix, dataset=dataset, dataset_version=version)
+    answer_log = output_root / dataset / f"{stage.value}_answers.jsonl" if settings["log_answers"] else None
+    result = run_real_variant(variants[stage], workload, ollama_base_url=ollama_base_url, embedding_model=embedding_model, generation_model=generation_model if stage in {Stage.E4, Stage.E5} else None, minio_endpoint=os.environ["HP_RAG_MINIO_ENDPOINT"], minio_bucket=os.environ["HP_RAG_MINIO_BUCKET"], minio_access_key=os.environ["HP_RAG_MINIO_ACCESS_KEY"], minio_secret_key=os.environ["HP_RAG_MINIO_SECRET_KEY"], minio_secure=os.environ.get("HP_RAG_MINIO_SECURE", "false").lower() in {"1", "true", "yes"}, openabe_image=os.environ["HP_RAG_OPENABE_IMAGE"], authority_directory=authority_directory, top_k=5, storage_prefix=storage_prefix, dataset=dataset, dataset_version=version,
+                             corpus=corpus, multi_user=settings["multi_user"], decrypt_candidates=settings["decrypt_candidates"], answer_log=answer_log, seed=manifest.seed or 0)
     source = output_root / dataset / f"{stage.value}_provider_measurements.json"; source.parent.mkdir(parents=True, exist_ok=True); source.write_text(json.dumps(result.as_dict(), indent=2, sort_keys=True), encoding="utf-8")
     metrics = _reserved_metrics(stage, status="NOT_MEASURED", reason="The existing provider adapter did not emit this metric.")
-    aliases = {"retrieval_latency": "retrieval_latency_seconds", "generation_latency": "generation_latency_seconds", "end_to_end_latency": "end_to_end_latency_seconds", "he_latency": "ckks_refinement_latency_seconds", "privacy_budget_consumption": "dp_privacy_budget_consumed"}
+    aliases = {"retrieval_latency": "retrieval_latency_seconds", "generation_latency": "generation_latency_seconds", "end_to_end_latency": "end_to_end_latency_seconds", "he_latency": "ckks_refinement_latency_seconds", "privacy_budget_consumption": "dp_privacy_budget_consumed", "context_reconstruction_latency": "context_reconstruction_latency_seconds"}
     for item in result.as_dict()["metrics"]:
         name = aliases.get(item["metric_name"], item["metric_name"])
         if name in metrics: metrics[name] = _metric(item["metric_value"], item["unit"], item["status"], item.get("notes"))
-    dimension = next((item["metric_value"] for item in result.as_dict()["metrics"] if item["metric_name"] == "embedding_dimension"), None)
-    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration={"embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension, "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None, "ollama_base_url": ollama_base_url, "openabe_authority_directory": authority_directory, "top_k": 5, "chunking": f"full email (max_words={_eval_max_words()}), 120-word chunks" if dataset == "enron" else "protected workload bounded evidence/document slice"}, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
+    values = {item["metric_name"]: item["metric_value"] for item in result.as_dict()["metrics"]}
+    dimension = values.get("embedding_dimension")
+    from experiments.hp_rag.workload import EVAL_CHUNK_WORDS
+    rag_configuration = {
+        "embedding_provider": "ollama", "embedding_model": embedding_model, "embedding_dimension": dimension,
+        "generator_provider": "ollama" if stage in {Stage.E4, Stage.E5} else None, "generator_model": generation_model if stage in {Stage.E4, Stage.E5} else None,
+        "ollama_base_url": ollama_base_url, "openabe_authority_directory": authority_directory, "top_k": 5,
+        "chunking": f"full email (max_words={_eval_max_words()}), {EVAL_CHUNK_WORDS}-word chunks" if dataset == "enron" else "protected workload bounded evidence/document slice",
+        "corpus": settings["corpus"], "corpus_documents": values.get("corpus_documents"), "corpus_chunks": values.get("corpus_chunks"),
+        "retrieval_mode": "multi_user_mailbox_labels" if settings["multi_user"] else "single_user_full_access",
+        "decrypt_candidates_e1_e3": settings["decrypt_candidates"],
+        "he_full_scan_max_chunks": int(os.environ.get("HP_RAG_HE_FULL_SCAN_MAX_CHUNKS", "0") or "0"),
+        "dense_k": int(os.environ.get("HP_RAG_RETRIEVAL_DENSE_K", "25")),
+        "neighbor_top": int(os.environ.get("HP_RAG_EVAL_NEIGHBOR_TOP", "0") or "0"),
+        "answer_log": str(answer_log) if answer_log else None,
+    }
+    return _base_artifact(dataset, stage, manifest, metrics, run_status="COMPLETED", reason=None, rag_configuration=rag_configuration, source_artifacts=[str(source)], failures={"count": 0, "rate": 0.0}), [str(source)]
 
 
 def _run_enron_parity_control(stage: Stage, manifest: EvaluationManifest, output_root: Path, generation_model: str, embedding_model: str, ollama_base_url: str) -> tuple[dict[str, Any], list[str]]:
@@ -329,7 +400,11 @@ def _run_financebench_parity_control(stage: Stage, manifest: EvaluationManifest,
 
 
 def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, generation_model: str, index_dir: Path | None = None, run_protected: bool = False, dry_run: bool = False, embedding_provider: str = "ollama", embedding_model: str | None = None, ollama_base_url: str | None = None, embedding_batch_size: int = 16, stagewise_control: bool = False, show_all_metrics: bool = False) -> Path:
-    if dataset == "enron": manifest = build_enron_manifest(n, seed)
+    if dataset == "enron":
+        # Draw questions from the same index E0 searches (--index-dir), not the
+        # module default, so a larger E0 index yields a matching manifest.
+        metadata_path = (index_dir / "enron_metadata.json") if index_dir is not None else None
+        manifest = build_enron_manifest(n, seed, metadata_path=metadata_path) if metadata_path is not None and metadata_path.is_file() else build_enron_manifest(n, seed)
     elif dataset == "financebench": manifest = build_financebench_manifest(n, dataset_path=Path("data/financebench"))
     else: raise ValueError("dataset must be enron or financebench")
     manifest_name = f"{dataset}_n{n}" + (f"_seed{seed}" if dataset == "enron" else "") + ".json"
@@ -356,7 +431,7 @@ def run_stage(dataset: str, stage: Stage, n: int, seed: int, output_root: Path, 
     elif stage is not Stage.E0 and run_protected:
         try:
             if not selected_model: raise RuntimeError("An Ollama embedding model is required; pass --embedding-model or set HP_RAG_EMBEDDING_MODEL.")
-            artifact, _sources = _run_protected(dataset, stage, manifest, output_root, generation_model, embedding_provider, selected_model, selected_url)
+            artifact, _sources = _run_protected(dataset, stage, manifest, output_root, generation_model, embedding_provider, selected_model, selected_url, index_dir)
         except Exception as exc: artifact = _blocked(dataset, stage, manifest, f"Protected experiment was not run successfully: {type(exc).__name__}: {exc}", selected_configuration)
     else:
         adapter = "The existing real-provider workload has not yet been adapted to consume this stagewise manifest without changing its protected workload semantics."

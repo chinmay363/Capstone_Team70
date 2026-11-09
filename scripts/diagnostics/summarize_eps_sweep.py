@@ -32,10 +32,10 @@ def _folders(prefix: Path) -> list[Path]:
     return sorted(path for path in prefix.parent.glob(prefix.name + "-r*") if path.is_dir() and re.fullmatch(r".*-r\d+", path.name))
 
 
-def sweep_points(baseline: Path | None, sweep: Path) -> dict[float, list[Path]]:
+def sweep_points(baseline: Path | None, sweep: Path, baseline_epsilon: float = 1.0) -> dict[float, list[Path]]:
     points: dict[float, list[Path]] = {}
     if baseline is not None and _folders(baseline):
-        points[1.0] = _folders(baseline)
+        points[baseline_epsilon] = _folders(baseline)
     for path in sweep.parent.glob(sweep.name + "-eps*-r*"):
         match = re.fullmatch(re.escape(sweep.name) + r"-eps([0-9.]+)-r\d+", path.name)
         if match and path.is_dir():
@@ -43,8 +43,8 @@ def sweep_points(baseline: Path | None, sweep: Path) -> dict[float, list[Path]]:
     return dict(sorted(points.items()))
 
 
-def markdown(points: dict[float, list[Path]], stage: str = "E4") -> str:
-    lines = [f"# Output-DP epsilon sweep ({stage}), mean ± sd over runs", "",
+def markdown(points: dict[float, list[Path]], stage: str = "E4", title: str = "Output-DP epsilon sweep") -> str:
+    lines = [f"# {title} ({stage}), mean ± sd over runs", "",
              "| Output ε | Expected release | " + " | ".join(label for _, label in COLUMNS) + " | n runs |",
              "|---:|---:|" + "---:|" * (len(COLUMNS) + 1)]
     for epsilon, folders in points.items():
@@ -57,14 +57,16 @@ def markdown(points: dict[float, list[Path]], stage: str = "E4") -> str:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--baseline", type=Path, help="Prefix of the main run folders (output epsilon 1).")
+    parser.add_argument("--baseline", type=Path, help="Prefix of the main run folders.")
+    parser.add_argument("--baseline-epsilon", type=float, default=1.0, help="Output epsilon the baseline runs used (default 1; the v7 main run used 3).")
+    parser.add_argument("--title", default="Output-DP epsilon sweep", help="Table title, e.g. 'Neighbour context (top 2)' for a neighbours run.")
     parser.add_argument("--sweep", type=Path, required=True, help="Prefix of the sweep folders.")
     args = parser.parse_args(argv)
-    points = sweep_points(args.baseline, args.sweep)
+    points = sweep_points(args.baseline, args.sweep, args.baseline_epsilon)
     if not points:
         print("No sweep folders found.")
         return 1
-    text = markdown(points)
+    text = markdown(points, title=args.title)
     output = args.sweep.parent / f"{args.sweep.name}-summary.md"
     output.write_text(text, encoding="utf-8")
     print(text)
