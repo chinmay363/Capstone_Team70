@@ -43,6 +43,24 @@ EXTRA_COLUMNS = (
     ("decrypted_items_per_query", "Chunks decrypted"),
 )
 
+# Checks behind specific paper claims (CKKS fidelity, DP distortion, policy
+# matrix, attacks, PPRG false positives, lifecycle, audit).
+CLAIM_COLUMNS = (
+    ("ckks_score_mae", "CKKS score MAE"),
+    ("ckks_top_k_agreement", "CKKS top-k = plaintext"),
+    ("dp_top_k_overlap", "DP top-k overlap"),
+    ("embedding_cosine_similarity", "DP cosine"),
+    ("policy_decision_correctness", "Policy matrix correct"),
+    ("adversarial_extraction_success_rate", "Attack success (released)"),
+    ("attack_raw_success_rate", "Attack success (raw)"),
+    ("pprg_false_positive_block_rate", "PPRG false block"),
+    ("post_deletion_retrieval_rate", "Retrieved after delete"),
+    ("superseded_version_retrieval_rate", "Old version retrieved"),
+    ("tamper_detection_rate", "Tamper detected"),
+    ("audit_event_coverage", "Audit coverage"),
+    ("latency_p95_seconds", "p95 latency s"),
+)
+
 
 # The independent E0 baseline reports latency under its own names.
 FALLBACKS = {
@@ -52,7 +70,7 @@ FALLBACKS = {
 
 
 def collect(folders: list[Path], dataset: str = "enron") -> dict[str, dict[str, list[float]]]:
-    values: dict[str, dict[str, list[float]]] = {stage: {name: [] for name, _ in COLUMNS + EXTRA_COLUMNS} for stage in STAGES}
+    values: dict[str, dict[str, list[float]]] = {stage: {name: [] for name, _ in COLUMNS + EXTRA_COLUMNS + CLAIM_COLUMNS} for stage in STAGES}
     for folder in folders:
         for stage in STAGES:
             path = folder / dataset / f"{stage}.json"
@@ -61,7 +79,7 @@ def collect(folders: list[Path], dataset: str = "enron") -> dict[str, dict[str, 
             artifact = json.loads(path.read_text(encoding="utf-8"))
             if artifact.get("run_status") != "COMPLETED":
                 continue
-            for name, _ in COLUMNS + EXTRA_COLUMNS:
+            for name, _ in COLUMNS + EXTRA_COLUMNS + CLAIM_COLUMNS:
                 metrics = artifact.get("metrics", {})
                 metric = metrics.get(name) or {}
                 for alternative in FALLBACKS.get(name, ()):
@@ -95,6 +113,12 @@ def markdown(values: dict[str, dict[str, list[float]]], runs: int) -> str:
                   "|---|" + "---:|" * len(EXTRA_COLUMNS)]
         for stage in STAGES:
             lines.append(f"| {stage} | " + " | ".join(cell(values[stage][name]) for name, _ in EXTRA_COLUMNS) + " |")
+    if any(values[stage][name] for stage in STAGES for name, _ in CLAIM_COLUMNS):
+        lines += ["", "## Claim checks", "",
+                  "| Stage | " + " | ".join(label for _, label in CLAIM_COLUMNS) + " |",
+                  "|---|" + "---:|" * len(CLAIM_COLUMNS)]
+        for stage in STAGES:
+            lines.append(f"| {stage} | " + " | ".join(cell(values[stage][name]) for name, _ in CLAIM_COLUMNS) + " |")
     return "\n".join(lines) + "\n"
 
 

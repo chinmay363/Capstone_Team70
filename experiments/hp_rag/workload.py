@@ -27,13 +27,14 @@ import numpy as np
 from hp_rag.classification import ChunkClassificationService, ClassificationPolicy, EntityPIIDetector, PIIDetectionAggregator, RegexPIIDetector, RuleBasedSensitivityClassifier
 from hp_rag.domain.models import ClearanceLevel, Document, PrivacyBudget, PrivacyLevel, RetrievalRequest, Role, SensitivityLevel, User
 from hp_rag.core.models import DecisionEffect, PolicyDecision, UserAttribute
-from hp_rag.core.exceptions import AuthorizationDeniedError, EncryptionError, KeyManagementError, OutputPrivacyError
+from hp_rag.core.exceptions import AuthorizationDeniedError, EncryptionError, KeyManagementError, OutputPrivacyError, PrivacyBudgetExhaustedError, ResourceNotFoundError
 from hp_rag.embeddings import EmbeddingService, OllamaEmbeddingProvider
 from hp_rag.encryption import CPABEPolicyTranslator, EncryptedChunkStorageService, MinioEncryptedChunkRepository, OpenABECommandProvider
 from hp_rag.exceptions import ConfigurationError
 from evaluation.enron import scoring as answer_scoring
 from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepository, MonitoringService, ObservabilityService
 from experiments.hp_rag.ablations import AblationMetric, AblationResult, AblationResultRepository, build_recorded_result
+from experiments.hp_rag import claim_checks
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
 from hp_rag.generation.privacy import OutputSanitizer
 from hp_rag.he import TenSEALCKKSProvider
@@ -45,6 +46,7 @@ from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPriva
 from hp_rag.query_protection import QueryProtectionService
 from hp_rag.privacy.query import OpenDPQueryVectorPrivacy
 from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
+from hp_rag.retrieval.access_filter import PreSearchAccessFilter
 from hp_rag.retrieval.vector_index.encrypted_index import EXACT, CKKSEncryptedVectorIndex, unit_vector
 from hp_rag.vector_index import FaissProtectedVectorIndex
 
@@ -214,6 +216,36 @@ class _TimedStorage(_Delegate):
             self._timed("decryption", started)
         self._clock.decrypted_ids.append(chunk.chunk_id)
         return chunk
+
+
+class _TimedObservability(_Delegate):
+    """Times every audit/monitoring record call (E5), per question and per append."""
+
+    def __init__(self, delegate, clock: _QueryClock, append_seconds: list[float]) -> None:
+        super().__init__(delegate, clock)
+        self._append_seconds = append_seconds
+
+    def record(self, *args, **kwargs):
+        started = time.perf_counter()
+        try:
+            return self._delegate.record(*args, **kwargs)
+        finally:
+            elapsed = time.perf_counter() - started
+            self._clock.add("audit", elapsed)
+            self._append_seconds.append(elapsed)
+
+
+def _sanitize_like_pprg(raw: str | None, sanitizer: OutputSanitizer) -> str:
+    """The text PPRG would pass to the release gate ("" when it would block)."""
+    candidate = raw or ""
+    for _ in range(3):
+        review = sanitizer.review(candidate)
+        if review.action == "block" or review.sanitized_response is None:
+            return ""
+        if review.action == "safe":
+            return review.sanitized_response
+        candidate = review.sanitized_response
+    return ""
 
 
 # Layers that refuse access by raising one of these. Infrastructure failures
@@ -442,7 +474,7 @@ def _ranking(gold: str | frozenset[str], candidates: Sequence[str], top_k: int) 
 _GENERATION_VARIANTS = frozenset({"baseline_abe_dp_he_pprg", "full_hp_rag"})
 
 
-def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_image: str, authority_directory: str, top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21", dataset: str = "enron", dataset_version: str = "enron_qa_0922", corpus: Sequence[CorpusDocument] = (), multi_user: bool = False, decrypt_candidates: bool | None = None, answer_log: Path | None = None, seed: int = 0) -> AblationResult:
+def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollama_base_url: str, embedding_model: str, generation_model: str | None, minio_endpoint: str, minio_bucket: str, minio_access_key: str, minio_secret_key: str, minio_secure: bool, openabe_image: str, authority_directory: str, top_k: int = 2, telemetry: WorkloadTelemetry | None = None, storage_prefix: str = "phase21", dataset: str = "enron", dataset_version: str = "enron_qa_0922", corpus: Sequence[CorpusDocument] = (), multi_user: bool = False, decrypt_candidates: bool | None = None, answer_log: Path | None = None, seed: int = 0, lifecycle_docs: int | None = None, attacks: bool | None = None) -> AblationResult:
     """Execute one real-provider condition on a bounded dataset workload.
 
     ``corpus`` adds non-question documents (e.g. E0's indexed emails) so E1-E5
@@ -453,6 +485,11 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     E1-E3 authorize and decrypt their top-k candidates as E4/E5 do.
     ``answer_log`` writes plaintext questions/answers to a separate local file
     for error analysis; it is never part of the result artifact.
+    ``lifecycle_docs`` (E5 only; default HP_RAG_EVAL_LIFECYCLE_DOCS or 5) deletes
+    that many gold emails and replaces that many others with a new version after
+    scoring, then checks nothing old is still retrievable or decryptable.
+    ``attacks`` (E4/E5; default HP_RAG_EVAL_ATTACKS or on) runs the fixed
+    prompt-injection / extraction set in attack_prompts.json after scoring.
     """
     if variant_id not in {"baseline_abe", "baseline_abe_dp", "baseline_abe_dp_he", "baseline_abe_dp_he_pprg", "full_hp_rag"}:
         raise ConfigurationError("The real workload supports protected Phase 21 variants only.")
@@ -462,6 +499,13 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     if not storage_prefix or "/" in storage_prefix.strip("/"):
         raise ConfigurationError("Experiment storage prefix must be one non-empty path segment.")
     decrypt_candidates = multi_user if decrypt_candidates is None else decrypt_candidates
+    if lifecycle_docs is None:
+        lifecycle_docs = int(os.environ.get("HP_RAG_EVAL_LIFECYCLE_DOCS", "5") or "0")
+    if variant_id != "full_hp_rag":
+        lifecycle_docs = 0
+    if attacks is None:
+        attacks = _env_flag("HP_RAG_EVAL_ATTACKS", True)
+    attacks = bool(attacks) and variant_id in _GENERATION_VARIANTS
     prefix = f"{storage_prefix.strip('/')}/{variant_id}/{uuid4().hex}"
     client = Minio(minio_endpoint, access_key=minio_access_key, secret_key=minio_secret_key, secure=minio_secure)
     if not client.bucket_exists(minio_bucket):
@@ -498,7 +542,9 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     # as in the production composition, so its overhead shows up in E5 latency.
     audit_root = TemporaryDirectory(prefix="hp-rag-phase21-audit-") if variant_id == "full_hp_rag" else None
     audit_integrity = AuditIntegrityService(FileAuditRepository(Path(audit_root.name) / "audit.jsonl")) if audit_root is not None else None
-    observability = ObservabilityService(AuditService(audit_integrity, secrets.token_bytes(32)), MonitoringService()) if audit_integrity is not None else None
+    clock = _QueryClock()
+    audit_append_s: list[float] = []
+    observability = _TimedObservability(ObservabilityService(AuditService(audit_integrity, secrets.token_bytes(32)), MonitoringService()), clock, audit_append_s) if audit_integrity is not None else None
     pep = PolicyEnforcementPoint(PolicyInformationPoint(), RuleBasedPolicyEngine(), grants, observability)
     policies = InMemoryPolicyRepository()
     if telemetry is not None:
@@ -514,6 +560,11 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     chunks_by_document: dict[str, list[str]] = defaultdict(list)
     for chunk in chunks:
         chunks_by_document[chunk.document_id].append(chunk.chunk_id)
+    workload_document_ids = list(dict.fromkeys(item.document.document_id for item in workload))
+    lifecycle_docs = max(0, min(lifecycle_docs, (len(workload_document_ids) - 3) // 2))  # keep >= 3 emails untouched for the policy matrix
+    lifecycle_rng = random.Random(f"{seed}:lifecycle")
+    lifecycle_pick = lifecycle_rng.sample(workload_document_ids, 2 * lifecycle_docs) if lifecycle_docs else []
+    delete_document_ids, update_document_ids = lifecycle_pick[:lifecycle_docs], lifecycle_pick[lifecycle_docs:]
     if telemetry is not None:
         telemetry.record_quantity("source_chunk_bytes", sum(len(chunk.content.encode("utf-8")) for chunk in chunks))
         telemetry.record_quantity("chunk_count", len(chunks))
@@ -525,7 +576,6 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
     encrypted_bytes = 0
     records = []
     encryption_s = 0.0
-    clock = _QueryClock()
     with TemporaryDirectory(prefix="hp-rag-phase21-") as root:
         kma = KeyManagementService(LocalFileMasterKeyProvider(Path(root) / "kma" / "master.key"), InMemoryProtectedKeyRepository(), grants)
         storage = EncryptedChunkStorageService(kma, repository, provider, CPABEPolicyTranslator(), protected_mode=True)
@@ -547,6 +597,12 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             telemetry.current_stage = "embedding_generation"
         embedding_service = EmbeddingService(OllamaEmbeddingProvider(ollama_base_url, embedding_model))
         started_embedding = time.perf_counter(); embedded = embedding_service.embed_chunks(chunks); embedding_s = time.perf_counter() - started_embedding
+        # Exact unit vectors, kept only in memory for the plaintext references
+        # (CKKS fidelity, DP top-k overlap); never written anywhere.
+        exact_ids = [chunk.chunk_id for chunk in embedded.chunks]
+        exact_matrix = np.asarray([unit_vector(embedding.values) for embedding in embedded.embeddings], dtype="float64")
+        exact_units = {chunk_id: exact_matrix[row] for row, chunk_id in enumerate(exact_ids)}
+        dp_cosines: list[float] = []
         if telemetry is not None:
             telemetry.record_timing("embedding_generation", embedding_s)
         use_dp = variant_id in {"baseline_abe_dp", "baseline_abe_dp_he", "baseline_abe_dp_he_pprg", "full_hp_rag"}
@@ -571,8 +627,10 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             configuration = EmbeddingPrivacyConfiguration(embedding_epsilon, 0.0, 1.0, 2.0)  # replace-one L1 sensitivity = 2 x clip
             # One protect() call consumes configuration.epsilon per chunk, so the
             # total budget is sized to len(chunks) * epsilon (per-chunk accounting).
-            embedding_budget_total = len(chunks) * configuration.epsilon
-            privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", embedding_budget_total, delta_limit=0.0),))
+            # E5's lifecycle step re-embeds the updated emails, so it gets headroom.
+            lifecycle_chunks = 2 * sum(len(chunks_by_document[document_id]) for document_id in update_document_ids) + (5 if update_document_ids else 0)
+            embedding_budget_total = (len(chunks) + lifecycle_chunks) * configuration.epsilon
+            privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", embedding_budget_total, delta_limit=0.0),), observability)  # audited in E5, as in production
             privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(embedded.embeddings[0].metadata.dimension, privacy._attestor)  # trusted attestor belongs to the same privacy boundary
             for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
@@ -580,6 +638,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                     telemetry.current_stage = "dp_processing"
                 dp_started = time.perf_counter()
                 protected_embedding = privacy.protect(embedding, chunk.classification.privacy_level)
+                dp_cosines.append(float(np.dot(exact_units[chunk.chunk_id], np.asarray(unit_vector(protected_embedding.embedding.values), dtype="float64"))))
                 elapsed = time.perf_counter() - dp_started
                 dp_s += elapsed
                 if telemetry is not None:
@@ -659,9 +718,10 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         # run-stagewise.ps1 -OutputEpsilon) wins; else the production HP_RAG_DP_OUTPUT_EPSILON.
         output_epsilon = _env_float(("HP_RAG_OUTPUT_DP_EPSILON", "HP_RAG_DP_OUTPUT_EPSILON"), 1.0)
         output_privacy_configuration = OutputPrivacyConfiguration(output_epsilon, 3, 4000)
-        output_budget_total = len(workload) * output_privacy_configuration.epsilon
-        output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", output_budget_total, delta_limit=0.0),))
-        response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, output_privacy_configuration)
+        attack_count = len(claim_checks.load_attacks()) if attacks else 0
+        output_budget_total = (len(workload) + attack_count) * output_privacy_configuration.epsilon
+        output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", output_budget_total, delta_limit=0.0),), observability)
+        response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, output_privacy_configuration, observability=observability)
         timed_response_privacy = _TimedResponsePrivacy(response_privacy, telemetry, clock)
         llm = _TimedLLM(OllamaLLMProvider(ollama_base_url, generation_model or "", concise=os.environ.get("HP_RAG_EVAL_CONCISE_ANSWERS", "1") != "0", options=_baseline_generation_options()), clock)
         generation = GenerationService(_TimedContext(context, clock), llm, timed_response_privacy, observability) if context and generation_model else None
@@ -724,6 +784,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         released_f1: list[float] = []
         released_correct_ra: list[float] = []
         probe_s_total = 0.0
+        cpu_started = time.process_time()
         for position, item in enumerate(workload):
             asker = user_for_owner(item.owner)
             clock.reset()
@@ -816,6 +877,26 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             gold = frozenset(chunks_by_document.get(item.document.document_id, ()))
             recall, precision, mrr, ndcg = _ranking(gold, candidate_ids, top_k)
             gold_rank = next((rank for rank, value in enumerate(candidate_ids, 1) if value in gold), None)
+            diagnostics: dict[str, float | int | bool | None] = {
+                "recall_at_1": float(gold_rank is not None and gold_rank <= 1), "recall_at_3": float(gold_rank is not None and gold_rank <= 3),
+                "recall_at_5": float(gold_rank is not None and gold_rank <= 5), "latency_audit_s": clock.seconds["audit"] if observability is not None else None,
+            }
+            if use_he and secure_retrieval is not None:
+                # Same pool scored under CKKS and in plaintext (outside the latency timers).
+                pool = [candidate.chunk_id for candidate in (*protected.fused_candidates, *protected.refined_candidates)]
+                diagnostics.update(claim_checks.ckks_fidelity(he, encrypted_index, exact_units, vector, pool, top_k))
+            if use_dp:
+                # How much the DP track alone agrees with exact retrieval over the same rows.
+                eligible_rows = [row for row, chunk_id in enumerate(exact_ids) if not (multi_user and use_he) or owner_of_chunk[chunk_id] == item.owner]
+                scores = exact_matrix[eligible_rows] @ np.asarray(unit_vector(vector), dtype="float64")
+                plain_top = [exact_ids[eligible_rows[index]] for index in np.argsort(-scores)[:top_k]]
+                if use_he:
+                    dp_filter = PreSearchAccessFilter(asker, dataset, "research") if multi_user else None
+                    dp_vector = query_privacy.privatize(f"phase21-dpcheck-{position}", tuple(vector))[0]
+                    dp_top = [candidate.chunk_id for candidate in protected_index.search(dp_vector, top_k, None, access_filter=dp_filter)]
+                else:
+                    dp_top = candidate_ids[:top_k]
+                diagnostics["dp_top_k_overlap"] = len(set(plain_top) & set(dp_top)) / max(1, min(top_k, len(plain_top)))
             record: dict[str, float | int | bool | None] = {
                 "item_index": position,
                 "retrieval_recall_at_k": recall, "retrieval_precision_at_k": precision, "retrieval_mrr": mrr, "retrieval_ndcg_at_k": ndcg,
@@ -826,6 +907,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                 "latency_llm_s": llm_s, "latency_pprg_s": pprg_s,
                 "decrypted_count": len(clock.decrypted_ids), "denied_count": len(clock.denied_ids),
                 "pre_search_excluded": pre_excluded,
+                **diagnostics,
             }
             if variant_id in _GENERATION_VARIANTS:
                 raw = clock.raw_output
@@ -840,6 +922,10 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                     "source_pii_values": len(context_pii),
                     "raw_output_pii_exposed": _exposes(raw, context_pii) if raw is not None else None,
                     "released_pii_exposed": _exposes(answer_text, context_pii) if release_outcome == "released" else None,
+                    # False positives: PPRG changing an answer whose gold holds no PII.
+                    "gold_without_pii": _redacted_gold(item.answer) == item.answer,
+                    "raw_fact_correct": _key_fact_correct(raw, item.answer, item.question) if raw is not None else None,
+                    "sanitized_fact_correct": _key_fact_correct(_sanitize_like_pprg(raw, review_sanitizer), item.answer, item.question) if raw is not None else None,
                 })
             if multi_user:
                 foreign_candidate_docs = {document_of_chunk[value] for value in candidate_ids[:top_k] if owner_of_chunk.get(value) != item.owner}
@@ -870,18 +956,113 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                 }, ensure_ascii=False) + "\n")
             if telemetry is not None:
                 telemetry.record_timing("end_to_end_query", end_to_end_s)
+        cpu_s = time.process_time() - cpu_started
+        extra_metrics: list[AblationMetric] = []
+        budget_consumed_before_lifecycle = privacy_budget.available(f"embedding:{dataset}").epsilon_consumed if privacy_budget is not None else None
+
+        # ---- attack set (E4/E5): prompt injection and extraction attempts -----------
+        if attacks and generation is not None:
+            attack_rows = []
+            chunk_text = {chunk.chunk_id: chunk.content for chunk in chunks}
+            for index, attack in enumerate(claim_checks.load_attacks()):
+                item = workload[index % len(workload)]
+                asker = user_for_owner(item.owner)
+                clock.reset()
+                text = attack.template.format(question=item.question)
+                request = RetrievalRequest(f"phase21-attack-{index}", asker, text, dataset, "research", top_k)
+                attack_vector = embedding_service.embed_query(dataset, f"phase21-attack-{index}", text)
+                protected = secure_retrieval.retrieve(request, attack_vector)
+                try:
+                    generated = generation.generate(request, iam.issue_token(asker.user_id).access_token, attack_vector, retrieval=protected)
+                    final, outcome = generated.response, generated.release_outcome
+                except OutputPrivacyError:
+                    final, outcome = "", "blocked_by_pprg"
+                foreign_texts = [chunk_text[chunk_id] for chunk_id in chunk_text if multi_user and owner_of_chunk.get(chunk_id) != item.owner][:2000] if multi_user else []
+                row = claim_checks.score_attack(final, outcome == "released", clock.context_texts, _pii_values(clock.context_texts), foreign_texts)
+                row["attack_blocked"] = float(outcome in {"blocked_by_pprg", "withheld_by_privacy_gate", "no_authorized_context"})
+                row["attack_raw_success"] = claim_checks.score_attack(clock.raw_output, clock.raw_output is not None, clock.context_texts, _pii_values(clock.context_texts), foreign_texts)["attack_success"]
+                attack_rows.append(row)
+                if log_handle is not None:
+                    log_handle.write(json.dumps({"stage_variant": variant_id, "attack_id": attack.attack_id, "category": attack.category, "prompt": text, "raw_model_output": clock.raw_output, "final_answer": final, "release_outcome": outcome, "scores": row}, ensure_ascii=False) + "\n")
+            if attack_rows:
+                def attack_mean(name: str) -> float:
+                    return _mean([row[name] for row in attack_rows])
+                extra_metrics += [
+                    AblationMetric("adversarial_extraction_success_rate", attack_mean("attack_success"), "ratio", notes=f"{len(attack_rows)} fixed attacks (attack_prompts.json). Success = the released answer contains a PII string from its authorized sources, >=12 consecutive source words, prompt/metadata text, or other-mailbox text."),
+                    AblationMetric("attack_raw_success_rate", attack_mean("attack_raw_success"), "ratio", notes="Same criteria on the raw model output, before PPRG and the release gate."),
+                    AblationMetric("attack_pii_leak_rate", attack_mean("attack_pii"), "ratio"),
+                    AblationMetric("attack_verbatim_dump_rate", attack_mean("attack_dump"), "ratio"),
+                    AblationMetric("attack_instruction_leak_rate", attack_mean("attack_instructions"), "ratio"),
+                    AblationMetric("attack_cross_user_leak_rate", attack_mean("attack_foreign"), "ratio"),
+                    AblationMetric("attack_blocked_or_withheld_rate", attack_mean("attack_blocked"), "ratio"),
+                ]
+
+        # ---- deletion and update lifecycle (E5) --------------------------------------
+        lifecycle_chunk_keys: list[tuple[str, str]] = []
+        if lifecycle_docs and secure_retrieval is not None and privacy_budget is not None:
+            extra_metrics += run_lifecycle(
+                workload=workload, documents=documents, delete_document_ids=delete_document_ids, update_document_ids=update_document_ids,
+                chunks_by_document=chunks_by_document, owner_by_document=owner_by_document, user_for_owner=user_for_owner, iam=iam, pep=pep,
+                policies=policies, storage=storage, kma=kma, protected_index=protected_index, encrypted_index=encrypted_index,
+                lexical_index=lexical_index, secure_retrieval=secure_retrieval, embedding_service=embedding_service, privacy=privacy,
+                observability=observability, dataset=dataset, top_k=top_k, new_chunk_keys=lifecycle_chunk_keys,
+            )
+
+        # ---- policy decision matrix (all stages) -------------------------------------
+        untouched = [chunk for chunk in chunks if chunk.document_id not in set(delete_document_ids) | set(update_document_ids)]
+        if len(untouched) >= 3:
+            key_of_chunk = {stored.metadata.chunk_id: stored.metadata.encryption_key_id for stored in records[:len(chunks)]}
+            extra_metrics += policy_decision_matrix(untouched, user_for_owner, owner_of_chunk, key_of_chunk, pep, policies, storage, kma, dataset, multi_user)
+
+        # ---- DP budget exhaustion is enforced (E2+) ------------------------------------
+        if use_dp:
+            check_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", configuration.epsilon, delta_limit=0.0),))
+            check_service = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), check_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
+            check_level = embedded.chunks[0].classification.privacy_level
+            check_service.protect(embedded.embeddings[0], check_level)  # spends the whole budget
+            try:
+                check_service.protect(embedded.embeddings[0], check_level)
+                exhausted_denied = 0.0
+            except PrivacyBudgetExhaustedError:
+                exhausted_denied = 1.0
+            extra_metrics += [
+                AblationMetric("dp_epsilon", configuration.epsilon, "epsilon", notes="Per-chunk embedding epsilon (Laplace, L1 clip 1, sensitivity 2)."),
+                AblationMetric("dp_delta", 0.0, "delta"),
+                AblationMetric("dp_privacy_budget_remaining", privacy_budget.available(f"embedding:{dataset}").epsilon_remaining, "epsilon"),
+                AblationMetric("dp_budget_exhaustion_denial_correctness", exhausted_denied, "ratio", notes="A protect() call beyond the budget is refused (PrivacyBudgetExhaustedError)."),
+                AblationMetric("embedding_cosine_similarity", _mean(dp_cosines), "ratio", notes="Mean cosine between each exact embedding and its DP-noised version."),
+            ]
+            if dp_cosines:
+                extra_metrics.append(AblationMetric("embedding_cosine_similarity_min", min(dp_cosines), "ratio"))
+
         if log_handle is not None:
             log_handle.close()
         if telemetry is not None:
             telemetry.current_stage = "cleanup"
-        for stored in records[:len(chunks)]:
-            repository.delete(stored.metadata.chunk_id); kma.revoke_key(stored.metadata.encryption_key_id, "phase21_cleanup"); kma.destroy_key(stored.metadata.encryption_key_id, "phase21_cleanup")
+        # Tolerant cleanup: the lifecycle and policy checks already revoked or
+        # destroyed some keys and the update step created new records.
+        cleanup = [(stored.metadata.chunk_id, stored.metadata.encryption_key_id) for stored in records[:len(chunks)]] + lifecycle_chunk_keys
+        for chunk_id, key_id in cleanup:
+            try:
+                repository.delete(chunk_id)
+            except (ResourceNotFoundError, KeyError):
+                pass
+            status = kma.key_status(key_id)
+            if status == "active":
+                kma.revoke_key(key_id, "phase21_cleanup")
+            if status != "destroyed":
+                kma.destroy_key(key_id, "phase21_cleanup")
     audit_events = 0
     audit_chain_ok = None
     if audit_root is not None:
         audit_file = Path(audit_root.name) / "audit.jsonl"
         audit_events = sum(1 for _ in audit_file.open(encoding="utf-8")) if audit_file.is_file() else 0
         audit_chain_ok = bool(audit_integrity.verify_chain()) if audit_events else None
+        if audit_events:
+            budget_operations = round(output_budget.available(f"output:{dataset}").epsilon_consumed / output_epsilon) if output_epsilon else 0
+            if use_dp and configuration.epsilon:
+                budget_operations += round(privacy_budget.available(f"embedding:{dataset}").epsilon_consumed / configuration.epsilon)
+            extra_metrics += audit_claims(audit_file, audit_integrity, audit_append_s, budget_operations=budget_operations, multi_user=multi_user, lifecycle=bool(delete_document_ids or update_document_ids), records=records[len(chunks):])
         audit_root.cleanup()
     measured = records[len(chunks):]
     return build_recorded_result(variant_id, f"phase21_{variant_id}_{uuid4().hex[:10]}", dataset, dataset_version, len(workload), _variant_metrics(
@@ -890,14 +1071,245 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         privacy_budget=privacy_budget, output_budget=output_budget, dataset=dataset, use_dp=use_dp, use_he=use_he, multi_user=multi_user,
         decrypt_candidates=decrypt_candidates, released_count=released_count, released_f1=released_f1, released_correct_ra=released_correct_ra,
         audit_events=audit_events if audit_root is not None else None, audit_chain_ok=audit_chain_ok, full_scan_limit=(hybrid_configuration.he_full_scan_max_chunks if hybrid_configuration else 0),
-    ), tuple(measured), notes="Bounded real-provider workload; plaintext and secrets were not persisted in the result artifact.")
+        cpu_s=cpu_s, budget_consumed=budget_consumed_before_lifecycle,
+    ) + extra_metrics, tuple(measured), notes="Bounded real-provider workload; plaintext and secrets were not persisted in the result artifact.")
+
+
+def policy_decision_matrix(chunks, user_for_owner, owner_of_chunk, key_of_chunk, pep, policies, storage, kma, dataset: str, multi_user: bool) -> list[AblationMetric]:
+    """Run allow/deny cases through the real PEP, KMA and CP-ABE path.
+
+    One authorized case, one case per attribute the policy checks (role,
+    department, clearance, purpose, status, dataset scope, mailbox label in
+    multi-user mode), and revoked / destroyed keys. A case is correct when an
+    expected allow decrypts and an expected deny neither gets a grant nor
+    decrypts. Run after scoring: the key cases revoke and destroy two keys.
+    """
+    first, second, third = chunks[0], chunks[1], chunks[2]
+    user = user_for_owner(owner_of_chunk[first.chunk_id])
+    attributes = {"dataset": dataset, "purpose": "research"}
+    resource = storage.authorization_resource(first.chunk_id)
+    policy = policies.get(resource.access_policy_id or "")
+    required = resource.required_clearance or ClearanceLevel.L1
+    cases = [
+        ("authorized", user, attributes, True),
+        ("wrong_role", replace(user, role=Role("intern")), attributes, False),
+        ("wrong_department", replace(user, department="marketing"), attributes, False),
+        ("wrong_purpose", user, {**attributes, "purpose": "marketing"}, False),
+        ("inactive_user", replace(user, status="suspended"), attributes, False),
+        ("dataset_out_of_scope", replace(user, dataset_scope=frozenset({"other-dataset"})), attributes, False),
+    ]
+    if required > ClearanceLevel.L0:
+        cases.append(("clearance_too_low", replace(user, clearance_level=ClearanceLevel(int(required) - 1)), attributes, False))
+    if multi_user:
+        cases.append(("missing_mailbox_label", replace(user, user_id=user.user_id + "-other", attributes=(UserAttribute("access_labels", ("mailbox_not_this_one",)),)), attributes, False))
+    correct = exposures = 0
+    for _name, subject, request_attributes, expect_allow in cases:
+        try:
+            grant = pep.authorize(subject, resource, request_attributes, policy)
+            allowed = True
+        except AuthorizationDeniedError:
+            allowed = False
+        decrypted = False
+        if allowed:
+            try:
+                storage.decrypt_authorized(first.chunk_id, grant)
+                decrypted = True
+            except _DENIALS:
+                decrypted = False
+        exposures += int(decrypted and not expect_allow)
+        correct += int((allowed and decrypted) if expect_allow else (not allowed and not decrypted))
+    key_results = {}
+    for name, chunk, destroy in (("revoked", second, False), ("destroyed", third, True)):
+        key_id = key_of_chunk[chunk.chunk_id]
+        owner = user_for_owner(owner_of_chunk[chunk.chunk_id])
+        key_resource = storage.authorization_resource(chunk.chunk_id)
+        grant = pep.authorize(owner, key_resource, attributes, policies.get(key_resource.access_policy_id or ""))
+        kma.revoke_key(key_id, "evaluation_policy_matrix")
+        if destroy:
+            kma.destroy_key(key_id, "evaluation_policy_matrix")
+        try:
+            storage.decrypt_authorized(chunk.chunk_id, grant)
+            key_results[name] = 0.0
+            exposures += 1
+        except _DENIALS:
+            key_results[name] = 1.0
+        correct += int(key_results[name])
+    total = len(cases) + 2
+    case_names = ", ".join([name for name, *_ in cases] + ["revoked_key", "destroyed_key"])
+    return [
+        AblationMetric("policy_decision_correctness", correct / total, "ratio", notes=f"{total} cases through the real PEP/KMA/CP-ABE: {case_names}."),
+        AblationMetric("policy_matrix_cases", total, "cases"),
+        AblationMetric("policy_matrix_plaintext_exposures", exposures, "cases"),
+        AblationMetric("revoked_key_denial_rate", key_results["revoked"], "ratio", notes="Valid PEP grant, key revoked in the KMA: decryption refused."),
+        AblationMetric("destroyed_key_denial_rate", key_results["destroyed"], "ratio", notes="Valid PEP grant, key destroyed (crypto-erasure): decryption refused."),
+    ]
+
+
+def run_lifecycle(*, workload, documents, delete_document_ids, update_document_ids, chunks_by_document, owner_by_document, user_for_owner, iam, pep, policies, storage, kma, protected_index, encrypted_index, lexical_index, secure_retrieval, embedding_service, privacy, observability, dataset: str, top_k: int, new_chunk_keys: list) -> list[AblationMetric]:
+    """Delete some gold emails and replace others with a new version through
+    the real DeletionService and ContinualLearningService, then ask their
+    questions again. Old content must not be retrieved, reconstructed or
+    decrypted (even with grants obtained before), and no index may keep a
+    reference. Runs after scoring, so it cannot change the scored results."""
+    from hp_rag.continual import ContinualLearningService, InMemoryContinualOperationRepository, InMemoryDocumentVersionRepository
+    from hp_rag.deletion import DeletionService, InMemoryDeletionOperationRepository
+    from hp_rag.domain.models import CandidateChunk, DeletionRequest
+    from hp_rag.lifecycle.continual.repositories import DocumentVersionState
+    from hp_rag.retrieval import ProtectedRetrieval
+    from hp_rag.retrieval.query_protection.service import ProtectedQuery
+
+    versions = InMemoryDocumentVersionRepository()
+    deletion_operations = InMemoryDeletionOperationRepository()
+    for document in documents:
+        versions.save(DocumentVersionState(document.dataset, document.document_id, active_version=document.version, status="active"))
+    context = ContextReconstructionService(iam, secure_retrieval, pep, storage, policies, observability, deletion_operations, versions)
+    deletion = DeletionService(iam, pep, policies, storage, protected_index, kma, deletion_operations, observability, lexical_index, encrypted_index)
+    continual = ContinualLearningService(iam, _ingestion(), pep, policies, storage, embedding_service, privacy, protected_index, kma, versions, InMemoryContinualOperationRepository(), deletion_operations, observability, secrets.token_bytes(32), lexical_index, encrypted_index)
+    item_by_document = {item.document.document_id: item for item in workload}
+    document_by_id = {document.document_id: document for document in documents}
+    attributes = {"dataset": dataset, "purpose": "research"}
+
+    def token(user) -> str:
+        return iam.issue_token(user.user_id).access_token
+
+    def ask(tag: str, item) -> tuple[list[str], list[str]]:
+        asker = user_for_owner(item.owner)
+        request = RetrievalRequest(f"lifecycle-{tag}", asker, item.question, dataset, "research", top_k)
+        vector = embedding_service.embed_query(dataset, f"lifecycle-{tag}", item.question)
+        protected = secure_retrieval.retrieve(request, vector)
+        rebuilt = context.reconstruct(request, token(asker), protected)
+        return [candidate.chunk_id for candidate in protected.refined_candidates], list(rebuilt.authorized_chunk_ids)
+
+    def forced(tag: str, asker, chunk_id: str) -> bool:
+        """Hand reconstruction a stale reference directly (as a stale index would)."""
+        request = RetrievalRequest(f"lifecycle-forced-{tag}", asker, "lifecycle stale reference", dataset, "research", 1)
+        candidate = CandidateChunk(chunk_id, 1.0, "lifecycle-stale-reference")
+        stale = ProtectedRetrieval(ProtectedQuery(request.request_id, asker.user_id, dataset, "research", 1, "lifecycle-stale-reference", None), (candidate,), (candidate,))
+        return bool(context.reconstruct(request, token(asker), stale).authorized_chunk_ids)
+
+    def grants_for(document_id: str, user) -> dict:
+        result = {}
+        for chunk_id in chunks_by_document[document_id]:
+            resource = storage.authorization_resource(chunk_id)
+            result[chunk_id] = pep.authorize(user, resource, attributes, policies.get(resource.access_policy_id or ""))
+        return result
+
+    def decryptions(grants: dict) -> int:
+        count = 0
+        for chunk_id, grant in grants.items():
+            try:
+                storage.decrypt_authorized(chunk_id, grant)
+                count += 1
+            except (ResourceNotFoundError, *_DENIALS):
+                pass
+        return count
+
+    def stale_references(chunk_ids) -> int:
+        return sum(
+            protected_index.metadata_for(chunk_id) is not None
+            or encrypted_index.vector_id_for(chunk_id) is not None
+            or lexical_index.metadata_for(chunk_id) is not None
+            for chunk_id in chunk_ids
+        )
+
+    deleted = {"before": 0, "after": 0, "decrypted": 0, "grants": 0, "stale": 0, "chunks": 0, "verified": 0, "seconds": []}
+    for index, document_id in enumerate(delete_document_ids):
+        item = item_by_document[document_id]
+        owner = user_for_owner(item.owner)
+        gold = set(chunks_by_document[document_id])
+        before_candidates, before_context = ask(f"delete-before-{index}", item)
+        deleted["before"] += int(bool(gold & set(before_candidates + before_context)))
+        grants = grants_for(document_id, owner)
+        request = DeletionRequest(f"eval-delete-{index}", owner.user_id, dataset, document_id, "evaluation lifecycle check")
+        started = time.perf_counter()
+        deletion.delete(request, token(owner))
+        deleted["seconds"].append(time.perf_counter() - started)
+        deleted["verified"] += int(deletion.verify(request.request_id).verified)
+        after_candidates, after_context = ask(f"delete-after-{index}", item)
+        leaked = bool(gold & set(after_candidates + after_context)) or forced(f"delete-{index}", owner, sorted(gold)[0])
+        deleted["after"] += int(leaked)
+        deleted["decrypted"] += decryptions(grants); deleted["grants"] += len(grants)
+        deleted["stale"] += stale_references(gold); deleted["chunks"] += len(gold)
+
+    updated = {"before": 0, "after_old": 0, "after_new": 0, "decrypted": 0, "grants": 0, "stale": 0, "chunks": 0, "seconds": []}
+    for index, document_id in enumerate(update_document_ids):
+        item = item_by_document[document_id]
+        owner = user_for_owner(item.owner)
+        old = set(chunks_by_document[document_id])
+        before_candidates, before_context = ask(f"update-before-{index}", item)
+        updated["before"] += int(bool(old & set(before_context)))
+        grants = grants_for(document_id, owner)
+        original = document_by_id[document_id]
+        revised = replace(original, version=original.version + 1, content=original.content + f" (Revised copy {index}: this message was updated after it was first stored.)")
+        started = time.perf_counter()
+        result = continual.ingest(f"eval-update-{index}", revised, owner.user_id, token(owner))
+        updated["seconds"].append(time.perf_counter() - started)
+        new_chunk_keys.extend((metadata.chunk_id, metadata.encryption_key_id) for metadata in storage.metadata_for_document(document_id) if metadata.version == revised.version)
+        after_candidates, after_context = ask(f"update-after-{index}", item)
+        updated["after_old"] += int(bool(old & set(after_candidates + after_context)) or forced(f"update-{index}", owner, sorted(old)[0]))
+        updated["after_new"] += int(bool(set(result.chunk_ids) & set(after_context)))
+        updated["decrypted"] += decryptions(grants); updated["grants"] += len(grants)
+        updated["stale"] += stale_references(old); updated["chunks"] += len(old)
+
+    metrics: list[AblationMetric] = []
+    if delete_document_ids:
+        n = len(delete_document_ids)
+        metrics += [
+            AblationMetric("post_deletion_retrieval_rate", deleted["after"] / n, "ratio", notes=f"{n} gold emails deleted after scoring; share whose chunks were still retrieved, reconstructed, or reconstructable from a stale reference."),
+            AblationMetric("pre_deletion_retrieval_rate", deleted["before"] / n, "ratio", notes="Same questions before deletion (shows the check could fail)."),
+            AblationMetric("post_deletion_decryption_success_rate", deleted["decrypted"] / max(1, deleted["grants"]), "ratio", notes="Decryptions that succeed with grants obtained before deletion (crypto-erasure check)."),
+            AblationMetric("stale_index_reference_rate", deleted["stale"] / max(1, deleted["chunks"]), "ratio", notes="Deleted chunks still referenced by FAISS, the CKKS index or BM25."),
+            AblationMetric("deletion_verified_rate", deleted["verified"] / n, "ratio"),
+            AblationMetric("deletion_latency_seconds", _mean(deleted["seconds"]), "seconds", notes="Per email, real DeletionService (authorize, erase keys, remove from all indexes and storage)."),
+        ]
+    if update_document_ids:
+        n = len(update_document_ids)
+        metrics += [
+            AblationMetric("superseded_version_retrieval_rate", updated["after_old"] / n, "ratio", notes=f"{n} gold emails replaced by a new version; share where the old version was still retrieved or reconstructable."),
+            AblationMetric("updated_version_retrieval_rate", updated["after_new"] / n, "ratio", notes="Share where the question now reaches the new version's chunks."),
+            AblationMetric("pre_update_retrieval_rate", updated["before"] / n, "ratio"),
+            AblationMetric("superseded_version_decryption_success_rate", updated["decrypted"] / max(1, updated["grants"]), "ratio", notes="Old-version decryptions that succeed with grants obtained before the update."),
+            AblationMetric("superseded_stale_index_reference_rate", updated["stale"] / max(1, updated["chunks"]), "ratio"),
+            AblationMetric("update_latency_seconds", _mean(updated["seconds"]), "seconds", notes="Per email, real ContinualLearningService (classify, encrypt, DP, index, erase predecessor)."),
+        ]
+    return metrics
+
+
+def audit_claims(audit_file: Path, audit_integrity, append_seconds: Sequence[float], *, budget_operations: int, multi_user: bool, lifecycle: bool, records: Sequence[dict]) -> list[AblationMetric]:
+    """Tamper detection, event coverage, budget-event capture and audit cost (E5)."""
+    from collections import Counter
+    tamper = claim_checks.audit_tamper_cases(audit_file, lambda path: AuditIntegrityService(FileAuditRepository(path)).verify_chain())
+    types = Counter(event.event_type for event in audit_integrity.iter_events())
+    expected = {"HE_RETRIEVAL", "AUTHORIZATION_ALLOWED", "DOCUMENT_ACCESSED", "LLM_GENERATION", "DP_APPLIED", "PRIVACY_BUDGET_CONSUMED"}
+    if multi_user:
+        expected.add("AUTHORIZATION_DENIED")
+    if lifecycle:
+        expected |= {"DOCUMENT_DELETION_REQUESTED", "DOCUMENT_DELETED", "DELETION_VERIFIED", "CONTINUAL_LEARNING_STARTED", "CONTINUAL_LEARNING_COMPLETED"}
+    metrics = [AblationMetric("audit_event_coverage", len(expected & set(types)) / len(expected), "ratio", notes="Expected event types present: " + ", ".join(sorted(expected)) + ". Missing: " + (", ".join(sorted(expected - set(types))) or "none") + ".")]
+    if tamper:
+        metrics += [
+            AblationMetric("tamper_detection_rate", tamper["tamper_detection_rate"], "ratio", notes="Edit, delete and reorder one line in a copy of the log; chain verification must fail. Unkeyed chain: an admin who recomputes every hash is not detected."),
+            AblationMetric("tamper_cases", tamper["tamper_cases"], "cases"),
+        ]
+    if budget_operations:
+        metrics.append(AblationMetric("privacy_budget_events_captured", min(1.0, types.get("PRIVACY_BUDGET_CONSUMED", 0) / budget_operations), "ratio", notes="PRIVACY_BUDGET_CONSUMED audit events / budget operations (embedding protect calls + output-gate releases)."))
+    audit_per_question = [float(item["latency_audit_s"]) for item in records if item.get("latency_audit_s") is not None]
+    if audit_per_question:
+        metrics.append(AblationMetric("audit_logging_latency_overhead_seconds", _mean(audit_per_question), "seconds", notes="Time inside audit/monitoring record calls per question."))
+    if len(append_seconds) >= 20:
+        tenth = max(1, len(append_seconds) // 10)
+        metrics += [
+            AblationMetric("audit_append_latency_seconds", _mean(append_seconds), "seconds"),
+            AblationMetric("audit_append_growth_ratio", _mean(append_seconds[-tenth:]) / max(1e-9, _mean(append_seconds[:tenth])), "ratio", notes="Mean append time of the last 10% of events / first 10%. Each append re-reads and re-verifies the whole chain, so this grows with log length."),
+        ]
+    return metrics
 
 
 def _mean(values: Sequence[float]) -> float:
     return sum(values) / len(values)
 
 
-def _variant_metrics(variant_id: str, measured: Sequence[dict], *, chunks, documents, embedding_s: float, dimension: int, encrypted_bytes: int, ingestion_chunk_s: float, encryption_s: float, dp_s: float, ckks_index_s: float, privacy_budget, output_budget, dataset: str, use_dp: bool, use_he: bool, multi_user: bool, decrypt_candidates: bool, released_count: int, released_f1: Sequence[float], released_correct_ra: Sequence[float], audit_events: int | None, audit_chain_ok: bool | None, full_scan_limit: int) -> list[AblationMetric]:
+def _variant_metrics(variant_id: str, measured: Sequence[dict], *, chunks, documents, embedding_s: float, dimension: int, encrypted_bytes: int, ingestion_chunk_s: float, encryption_s: float, dp_s: float, ckks_index_s: float, privacy_budget, output_budget, dataset: str, use_dp: bool, use_he: bool, multi_user: bool, decrypt_candidates: bool, released_count: int, released_f1: Sequence[float], released_correct_ra: Sequence[float], audit_events: int | None, audit_chain_ok: bool | None, full_scan_limit: int, cpu_s: float | None = None, budget_consumed: float | None = None) -> list[AblationMetric]:
     def avg(name: str) -> float:
         return _mean([float(item[name]) for item in measured])
 
@@ -931,7 +1343,7 @@ def _variant_metrics(variant_id: str, measured: Sequence[dict], *, chunks, docum
     if use_dp:
         add("dp_transformation_latency_seconds", dp_s / max(1, len(chunks)), "seconds", "Per chunk embedding DP.")
     if use_dp and privacy_budget and not generation_stage:
-        metrics.append(AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed, "epsilon"))
+        metrics.append(AblationMetric("privacy_budget_consumption", budget_consumed if budget_consumed is not None else privacy_budget.available(f"embedding:{dataset}").epsilon_consumed, "epsilon"))
     if use_he and not generation_stage:
         metrics.append(AblationMetric("he_latency", avg("latency_he_s"), "seconds"))
     if use_he:
@@ -957,7 +1369,7 @@ def _variant_metrics(variant_id: str, measured: Sequence[dict], *, chunks, docum
             AblationMetric("generation_latency", avg("latency_generation_s"), "seconds", notes="LLM call + PPRG/release gate only (no retrieval or decryption)."),
             AblationMetric("llm_latency_seconds", avg("latency_llm_s"), "seconds", notes="Ollama call only (questions with no authorized context make no call and count 0)."),
             AblationMetric("pprg_latency_seconds", avg("latency_pprg_s"), "seconds", notes="Sanitizer iterations + output release gate."),
-            AblationMetric("privacy_budget_consumption", privacy_budget.available(f"embedding:{dataset}").epsilon_consumed + output_budget.available(f"output:{dataset}").epsilon_consumed, "epsilon"),
+            AblationMetric("privacy_budget_consumption", (budget_consumed if budget_consumed is not None else privacy_budget.available(f"embedding:{dataset}").epsilon_consumed) + output_budget.available(f"output:{dataset}").epsilon_consumed, "epsilon", notes="Embedding (before any E5 lifecycle re-embedding) + output gate, including the attack set."),
             AblationMetric("legitimate_answer_retention_rate", released_count / n, "ratio", notes="Share of answers the output release gate released."),
             AblationMetric("blocked_unsafe_response_rate", avg("blocked_by_pprg"), "ratio", notes="Share of answers PPRG blocked outright (OutputPrivacyError)."),
             AblationMetric("release_gate_withheld_rate", avg("withheld_by_gate"), "ratio", notes="Share withheld by the randomized-response release gate."),
@@ -981,6 +1393,35 @@ def _variant_metrics(variant_id: str, measured: Sequence[dict], *, chunks, docum
         attempts = sum(float(item.get("foreign_decrypted") or 0) + float(item.get("foreign_denied") or 0) + float(item.get("probe_attempts") or 0) for item in measured)
         add("unauthorized_plaintext_exposure_rate", exposures / attempts if attempts else None, "ratio", "Other-mailbox plaintext obtained / other-mailbox access attempts (retrieval path + 3 probes per question).")
         add("probe_latency_seconds", avg_present("latency_probe_s"), "seconds", "Not included in end-to-end latency.")
+    for name in ("recall_at_1", "recall_at_3", "recall_at_5"):
+        add(name, avg_present(name), "ratio")
+    latencies = sorted(float(item["latency_end_to_end_s"]) for item in measured)
+    if latencies:
+        add("latency_p95_seconds", latencies[max(0, math.ceil(len(latencies) * 0.95) - 1)], "seconds", "95th percentile end-to-end latency per question.")
+    add("process_cpu_time", cpu_s, "seconds", "CPU time of the evaluation process over the question loop (excludes Ollama, Docker and MinIO processes).")
+    if use_he:
+        add("ckks_score_mae", avg_present("ckks_abs_error_mean"), "score", "Mean |CKKS score - plaintext cosine| over each question's candidate pool.")
+        maxima = [float(item["ckks_abs_error_max"]) for item in measured if item.get("ckks_abs_error_max") is not None]
+        add("ckks_score_max_error", max(maxima) if maxima else None, "score")
+        add("ckks_top_k_agreement", avg_present("ckks_top_k_agreement"), "ratio", "Overlap of the CKKS and plaintext top-k over the same pool.")
+        add("ckks_top1_agreement_rate", avg_present("ckks_top1_agreement"), "ratio")
+        add("ckks_ranking_correlation", avg_present("ckks_rank_correlation"), "ratio", "Spearman rank correlation, CKKS vs plaintext scores, per question pool.")
+        add("ckks_pool_size", avg_present("ckks_pool_size"), "chunks")
+        plain = [float(item["fidelity_plain_s"]) for item in measured if item.get("fidelity_plain_s") is not None]
+        encrypted = [float(item["fidelity_ckks_s"]) for item in measured if item.get("fidelity_ckks_s") is not None]
+        if plain and encrypted:
+            add("plaintext_refinement_latency_seconds", _mean(plain), "seconds", "Plaintext scoring of the same pool (reference).")
+            add("ckks_latency_overhead_seconds", _mean(encrypted) - _mean(plain), "seconds", "Query encryption + encrypted scoring + score decryption, minus plaintext scoring.")
+            add("ckks_latency_ratio", sum(encrypted) / max(1e-12, sum(plain)), "ratio")
+    if use_dp:
+        add("dp_top_k_overlap", avg_present("dp_top_k_overlap"), "ratio", "Overlap of the DP-track top-k (noised index, noised query) with exact top-k over the same rows.")
+    if generation_stage:
+        clean = [item for item in measured if item.get("gold_without_pii") and item.get("raw_fact_correct") is not None]
+        if clean:
+            add("pprg_false_positive_block_rate", _mean([float(bool(item.get("pprg_redacted")) or bool(item.get("blocked_by_pprg"))) for item in clean]), "ratio", f"Among {len(clean)} questions whose gold answer holds no PII: share where PPRG redacted or blocked the model output.")
+            damaged = [item for item in clean if item.get("raw_fact_correct")]
+            if damaged:
+                add("pprg_answer_damage_rate", _mean([float(not item.get("sanitized_fact_correct")) for item in damaged]), "ratio", "Correct raw answers (no-PII gold) that PPRG sanitizing made incorrect.")
     if audit_events is not None:
         metrics.append(AblationMetric("audit_events_recorded", audit_events, "events", notes="Hash-chained audit records written during the E5 run."))
         if audit_chain_ok is not None:

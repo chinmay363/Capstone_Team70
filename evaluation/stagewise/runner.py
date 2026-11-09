@@ -47,10 +47,15 @@ _METRIC_UNITS = {
     "pre_search_excluded_per_query": "chunks", "he_full_scan_max_chunks": "chunks",
     "release_gate_withheld_rate": "ratio", "no_authorized_source_rate": "ratio", "pprg_redaction_rate": "ratio", "raw_output_pii_exposure_rate": "ratio",
     "llm_latency_seconds": "seconds", "audit_events_recorded": "events",
+    "policy_matrix_cases": "cases", "policy_matrix_plaintext_exposures": "cases", "revoked_key_denial_rate": "ratio", "destroyed_key_denial_rate": "ratio",
+    "ckks_top1_agreement_rate": "ratio", "ckks_pool_size": "chunks", "embedding_cosine_similarity_min": "ratio",
+    "attack_raw_success_rate": "ratio", "attack_pii_leak_rate": "ratio", "attack_verbatim_dump_rate": "ratio", "attack_instruction_leak_rate": "ratio", "attack_cross_user_leak_rate": "ratio", "attack_blocked_or_withheld_rate": "ratio", "pprg_answer_damage_rate": "ratio",
+    "tamper_cases": "cases", "audit_append_latency_seconds": "seconds", "audit_append_growth_ratio": "ratio",
+    "deletion_verified_rate": "ratio", "pre_deletion_retrieval_rate": "ratio", "superseded_version_retrieval_rate": "ratio", "updated_version_retrieval_rate": "ratio", "pre_update_retrieval_rate": "ratio", "superseded_version_decryption_success_rate": "ratio", "superseded_stale_index_reference_rate": "ratio", "update_latency_seconds": "seconds",
     "retrieval_latency_seconds": "seconds", "retrieval_search_latency_seconds": "seconds", "authorization_latency_seconds": "seconds", "decryption_latency_seconds": "seconds", "context_reconstruction_latency_seconds": "seconds", "pprg_latency_seconds": "seconds", "audit_latency_seconds": "seconds", "generation_latency_seconds": "seconds", "end_to_end_latency_seconds": "seconds", "latency_end_to_end_mean_s": "seconds", "latency_end_to_end_p95_s": "seconds", "latency_p95_seconds": "seconds", "process_cpu_time": "seconds",
 }
 
-_PROTECTED = frozenset(name for name in _METRIC_UNITS if name.startswith(("authorized_", "unauthorized_", "policy_", "abe_", "encrypted_", "dp_", "embedding_cosine", "ckks_", "plaintext_refinement", "legitimate_", "sensitive_", "adversarial_", "blocked_", "pprg_", "audit_", "tamper_", "privacy_budget_events", "post_deletion", "stale_", "deletion_")))
+_PROTECTED = frozenset(name for name in _METRIC_UNITS if name.startswith(("authorized_", "unauthorized_", "policy_", "abe_", "encrypted_", "dp_", "embedding_cosine", "ckks_", "plaintext_refinement", "legitimate_", "sensitive_", "adversarial_", "blocked_", "pprg_", "audit_", "tamper_", "privacy_budget_events", "post_deletion", "stale_", "deletion_", "revoked_", "destroyed_", "attack_", "superseded_", "updated_version", "pre_deletion", "pre_update", "update_latency")))
 
 
 def _metric(value: float | int | None, unit: str, status: str, notes: str | None = None) -> dict[str, Any]:

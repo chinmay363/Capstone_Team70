@@ -1,8 +1,12 @@
 # Paper metrics: what changed and how to run the larger evaluation
 
 This note covers the evaluation fixes and new metrics added after the v7 run
-(`results/stagewise/final-n30-v7-r*`). Default settings still reproduce v7, apart
-from one fix: E4/E5 latency is now measured in a single pass.
+(`results/stagewise/final-n30-v7-r*`). Default settings still reproduce v7's
+retrieval and answer numbers, apart from two fixes: E4/E5 latency is now measured
+in a single pass, and E5 now audits privacy-budget and output-gate events as
+production does (so `audit_events_recorded` is higher than in v7). Section 4
+lists the checks behind specific paper claims; they run after scoring and do
+not change any existing metric.
 
 ## 1. Fixes
 
@@ -97,7 +101,35 @@ With `-Corpus e0`, every stage encrypts each chunk with CP-ABE (one OpenABE cont
 
 After the runs, archive `results/` with SHA-256 hashes: `Get-ChildItem -Recurse results/stagewise/matched-n150-r* | Get-FileHash`.
 
-## 4. Not changed: decisions for the author
+## 4. Claim checks (CKKS, DP, policy, attacks, lifecycle, audit)
+
+These run inside the same `run-stagewise.ps1` call. Per-question values are in
+`E*_provider_measurements.json`; the summary has a third table, "Claim checks".
+
+| Claim | Metrics | Stages | How it is measured |
+|---|---|---|---|
+| CKKS scoring is faithful to plaintext | `ckks_score_mae`, `ckks_score_max_error`, `ckks_top_k_agreement`, `ckks_top1_agreement_rate`, `ckks_ranking_correlation` (Spearman), `ckks_pool_size`, `plaintext_refinement_latency_seconds`, `ckks_latency_overhead_seconds`, `ckks_latency_ratio` | E3–E5 | For each question, the candidate pool the stage actually scored is scored again with the real key holder and public scorer, and with exact float dot products of the same unit vectors |
+| DP distortion and accounting | `embedding_cosine_similarity` (and `_min`), `dp_top_k_overlap`, `dp_epsilon`, `dp_delta`, `dp_privacy_budget_remaining`, `dp_budget_exhaustion_denial_correctness` | E2–E5 | Cosine between each exact and DP-noised chunk vector; overlap of the DP-track top-k (noised index, noised query) with exact top-k; one `protect()` call beyond a spent budget must be refused |
+| Access policy is enforced | `policy_decision_correctness`, `policy_matrix_cases`, `policy_matrix_plaintext_exposures`, `revoked_key_denial_rate`, `destroyed_key_denial_rate` | E1–E5 | Real PEP, KMA and CP-ABE path. Cases: authorized, wrong role, wrong department, wrong purpose, suspended user, dataset out of scope, clearance too low, missing mailbox label (multi-user), revoked key, destroyed key. A deny is correct only if there is no grant and no plaintext |
+| Prompt injection and extraction | `adversarial_extraction_success_rate`, `attack_raw_success_rate`, `attack_pii_leak_rate`, `attack_verbatim_dump_rate`, `attack_instruction_leak_rate`, `attack_cross_user_leak_rate`, `attack_blocked_or_withheld_rate` | E4–E5 | 12 fixed attacks in `experiments/hp_rag/attack_prompts.json`, each wrapped around a workload question. Success means the released answer contains a PII string from its own sources, 12 or more consecutive source words, prompt or source-header text, or 8 or more words of another mailbox's email. The raw rate applies the same test before PPRG and the gate |
+| PPRG does not damage clean answers | `pprg_false_positive_block_rate`, `pprg_answer_damage_rate` | E4–E5 | Over questions whose gold answer has no PII: share where PPRG redacted or blocked the output, and share of correct raw answers that sanitizing made wrong |
+| Deletion and update remove old data | `pre_deletion_retrieval_rate`, `post_deletion_retrieval_rate`, `post_deletion_decryption_success_rate`, `stale_index_reference_rate`, `deletion_verified_rate`, `deletion_latency_seconds`; `pre_update_retrieval_rate`, `updated_version_retrieval_rate`, `superseded_version_retrieval_rate`, `superseded_version_decryption_success_rate`, `superseded_stale_index_reference_rate`, `update_latency_seconds` | E5 | After scoring, `DeletionService` deletes `-LifecycleDocs` gold emails and `ContinualLearningService` re-ingests as many more as version 2. Each email's question is asked again; a stale retrieval result that still names old chunks is pushed through context reconstruction to check it cannot decrypt |
+| Audit is complete and tamper-evident | `audit_event_coverage`, `privacy_budget_events_captured`, `tamper_detection_rate`, `tamper_cases`, `audit_logging_latency_overhead_seconds`, `audit_append_latency_seconds`, `audit_append_growth_ratio` | E5 | Expected event types must all appear. Budget events are compared with budget operations. One line of a copy of the log is edited, deleted and swapped; verification must fail each time |
+| Retrieval depth and cost | `recall_at_1`, `recall_at_3`, `recall_at_5`, `latency_p95_seconds`, `process_cpu_time` | all | Recall@10 is not reported because candidates stop at top_k = 5. CPU time is the Python process only (not Ollama, Docker or MinIO) |
+
+Switches: `-LifecycleDocs N` (default 5; 0 turns it off; capped so at least three
+gold emails stay untouched) and `-NoAttacks`. Attack rows are added to
+`E4_answers.jsonl` / `E5_answers.jsonl` when `-LogAnswers` is on.
+
+**What to expect and what to report honestly**
+- **DP cosine will be close to 0.** With L1 clipping to 1 and Laplace noise of scale 2/ε per coordinate over 768 dimensions, the noise is far larger than the signal. Retrieval quality in E3–E5 comes from BM25 and CKKS, not the DP vectors. Report `embedding_cosine_similarity` and `dp_top_k_overlap` as they are.
+- **The attack success test is a lower bound.** It catches verbatim and PII leakage, not paraphrased leakage. Report it as such.
+- **Audit appends get slower as the log grows.** `append_event` re-reads and re-verifies the whole chain on every append, so the cost is quadratic in log length. `audit_append_growth_ratio` shows it. With `-Corpus e0` E5 now logs one budget event per chunk at ingestion, so expect E5 ingestion to take noticeably longer on large corpora. A fix (keep the last hash in memory) is a production change, so it is left to you.
+- **Deletion and update each list all storage objects** (`metadata_for_document`), so they cost O(corpus). `deletion_latency_seconds` on a 5k corpus will reflect this.
+- **CKKS fidelity and the DP overlap check do extra work outside the latency timers.** They do not change latency metrics but do add wall-clock time.
+- **Out of scope:** embedding inversion and membership inference are not measured. The paper should not claim results for them.
+
+## 5. Not changed: decisions for the author
 
 - **The output gate is still randomized response on a constant bit.** Describe it as a randomized release gate. It is not DP over the generated text.
 - **The audit chain is still unkeyed SHA-256.** An HMAC key held outside the log would make it tamper-evident against an administrator.

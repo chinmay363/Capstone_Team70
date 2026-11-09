@@ -11,6 +11,7 @@ import re
 import pytest
 
 import experiments.hp_rag.workload as workload
+import experiments.hp_rag.claim_checks as claim_checks
 from hp_rag.core.exceptions import EncryptionError
 from hp_rag.core.models import GenerationResult
 from hp_rag.domain.models import Document
@@ -61,7 +62,8 @@ def test_generation_reuses_the_completed_retrieval(offline, monkeypatch) -> None
 
     monkeypatch.setattr(SecureRetrievalService, "retrieve", counted)
     result = workload.run_real_variant("baseline_abe_dp_he_pprg", offline, **ARGS)
-    assert len(calls) == len(offline)  # one retrieval per question, not two
+    question_calls = [call for call in calls if "attack" not in call]
+    assert len(question_calls) == len(offline)  # one retrieval per question, not two
     metrics = _metrics(result)
     records = result.as_dict()["metric_records"]
     for record in records:
@@ -168,8 +170,12 @@ def test_pii_exposure_before_and_after_pprg(offline, monkeypatch) -> None:  # no
 def test_answer_log_is_separate_from_the_result(offline, tmp_path) -> None:  # noqa: F811
     log = tmp_path / "E4_answers.jsonl"
     result = workload.run_real_variant("baseline_abe_dp_he_pprg", offline, answer_log=log, **ARGS)
-    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    lines = [row for row in rows if "attack_id" not in row]
+    attack_rows = [row for row in rows if "attack_id" in row]
     assert len(lines) == len(offline)
+    assert len(attack_rows) == len(claim_checks.load_attacks())
+    assert {"category", "prompt", "final_answer", "release_outcome", "scores"} <= set(attack_rows[0])
     assert {"question", "gold_answer", "raw_model_output", "final_answer", "release_outcome", "gold_rank"} <= set(lines[0])
     serialized = json.dumps(result.as_dict())
     assert offline[0].question not in serialized

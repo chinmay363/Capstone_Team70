@@ -10,6 +10,8 @@
 # -MultiUser      each email gets its mailbox label; each question is asked as that mailbox's owner (leakage metrics)
 # -HeFullScan 0   turns the encrypted full scan off so the DP/BM25 shortlist is what CKKS re-ranks
 # -LogAnswers     writes <stage>_answers.jsonl next to each stage (plaintext: keep private, never commit)
+# -LifecycleDocs  E5 deletes this many gold emails and updates as many more, then checks they are gone (default 5, 0 = off)
+# -NoAttacks      skip the fixed prompt-injection / extraction set in E4/E5 (experiments/hp_rag/attack_prompts.json)
 param(
     [int]$N = 30,
     [int]$Seed = 42,
@@ -25,6 +27,8 @@ param(
     [int]$CorpusMaxDocs = 0,
     [switch]$MultiUser,
     [switch]$LogAnswers,
+    [int]$LifecycleDocs = 5,
+    [switch]$NoAttacks,
     [int]$Bootstrap = 5000
 )
 $ErrorActionPreference = "Stop"
@@ -41,6 +45,9 @@ $env:HP_RAG_EVAL_CORPUS = $Corpus
 if ($CorpusMaxDocs -gt 0) { $env:HP_RAG_EVAL_CORPUS_MAX_DOCS = "$CorpusMaxDocs" } else { Remove-Item Env:HP_RAG_EVAL_CORPUS_MAX_DOCS -ErrorAction SilentlyContinue }
 $env:HP_RAG_EVAL_MULTI_USER = $(if ($MultiUser) { "1" } else { "0" })
 $env:HP_RAG_EVAL_LOG_ANSWERS = $(if ($LogAnswers) { "1" } else { "0" })
+# Claim checks: E5 deletion/update lifecycle and the E4/E5 attack set.
+$env:HP_RAG_EVAL_LIFECYCLE_DOCS = "$LifecycleDocs"
+$env:HP_RAG_EVAL_ATTACKS = $(if ($NoAttacks) { "0" } else { "1" })
 if (-not $env:HP_RAG_OLLAMA_BASE_URL) { $env:HP_RAG_OLLAMA_BASE_URL = "http://127.0.0.1:11434" }
 $folders = @()
 for ($r = 1; $r -le $Repeats; $r++) {
