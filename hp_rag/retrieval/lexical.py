@@ -56,6 +56,30 @@ class BM25LexicalIndex:
         self._rebuild()
         return metadata
 
+    def insert_many(self, chunks: Sequence[DocumentChunk]) -> int:
+        """Bulk-load chunks with a single BM25 rebuild (insert() rebuilds per chunk).
+
+        Chunks without any alphanumeric token cannot be matched lexically and are
+        skipped; the number actually inserted is returned.
+        """
+        staged: dict[str, tuple[LexicalChunkMetadata, tuple[str, ...]]] = {}
+        for chunk in chunks:
+            if chunk.lifecycle_status is not LifecycleStatus.ACTIVE:
+                raise ConfigurationError("Only active chunks may be inserted into the lexical index.")
+            tokens = tokenize(chunk.content)
+            if not tokens:
+                continue
+            staged[chunk.chunk_id] = (
+                LexicalChunkMetadata(
+                    chunk.dataset, chunk.document_id, chunk.chunk_id, dict(chunk.descriptive_metadata),
+                    AccessAttributes.from_resource(chunk),
+                ),
+                tokens,
+            )
+        self._records.update(staged)
+        self._rebuild()
+        return len(staged)
+
     def delete(self, chunk_id: str) -> bool:
         if chunk_id not in self._records:
             return False
