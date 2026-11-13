@@ -723,7 +723,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
         output_budget = PrivacyBudgetManager((PrivacyBudget(f"output:{dataset}", "output", output_budget_total, delta_limit=0.0),), observability)
         response_privacy = ResponsePrivacyService(OpenDPOutputPrivacyProvider(), output_budget, output_privacy_configuration, observability=observability)
         timed_response_privacy = _TimedResponsePrivacy(response_privacy, telemetry, clock)
-        llm = _TimedLLM(OllamaLLMProvider(ollama_base_url, generation_model or "", concise=os.environ.get("HP_RAG_EVAL_CONCISE_ANSWERS", "1") != "0", options=_baseline_generation_options()), clock)
+        llm = None if not generation_model else _TimedLLM(OllamaLLMProvider(ollama_base_url, generation_model, concise=os.environ.get("HP_RAG_EVAL_CONCISE_ANSWERS", "1") != "0", options=_baseline_generation_options()), clock)
         generation = GenerationService(_TimedContext(context, clock), llm, timed_response_privacy, observability) if context and generation_model else None
         review_sanitizer = OutputSanitizer(output_privacy_configuration.max_response_characters)
         log_handle = None
