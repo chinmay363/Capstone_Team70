@@ -46,6 +46,7 @@ from hp_rag.privacy import AdaptiveEmbeddingPrivacyConfiguration, EmbeddingPriva
 from hp_rag.query_protection import QueryProtectionService
 from hp_rag.privacy.query import OpenDPQueryVectorPrivacy
 from hp_rag.retrieval import BM25LexicalIndex, ContextReconstructionService, HybridRetrievalConfig, SecureRetrievalService
+from hp_rag.retrieval.lexical import tokenize
 from hp_rag.retrieval.access_filter import PreSearchAccessFilter
 from hp_rag.retrieval.vector_index.encrypted_index import EXACT, CKKSEncryptedVectorIndex, unit_vector
 from hp_rag.vector_index import FaissProtectedVectorIndex
@@ -689,7 +690,10 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                 encrypted_index.insert(chunk.chunk_id, protected_index.metadata_for(chunk.chunk_id).vector_id, unit_vector(embedding.values), source=EXACT)
             lexical_index = BM25LexicalIndex()
             for chunk in chunks:
-                lexical_index.insert(chunk)
+                # A chunk with no alphanumeric tokens (e.g. an empty email body) cannot be
+                # matched lexically; it stays in the dense and CKKS indexes only.
+                if tokenize(chunk.content):
+                    lexical_index.insert(chunk)
             ckks_index_s = time.perf_counter() - encrypted_started
             if telemetry is not None:
                 telemetry.record_timing("encrypted_index_build", ckks_index_s)
