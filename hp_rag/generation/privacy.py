@@ -6,7 +6,7 @@ from dataclasses import dataclass, replace
 import re
 from typing import Sequence
 
-from hp_rag.classification.pii import EntityPIIDetector, PIIDetectionAggregator, RegexPIIDetector
+from hp_rag.classification.pii import EntityPIIDetector, HeaderFieldPIIDetector, PIIDetectionAggregator, RegexPIIDetector
 from hp_rag.audit import ObservabilityService
 from hp_rag.domain.models import ContextCitation, DocumentChunk, GenerationResult, LifecycleStatus, PrivacyBudget, PrivacyOperation
 from hp_rag.exceptions import ExternalServiceError, OutputPrivacyError, PrivacyBudgetExhaustedError
@@ -21,6 +21,32 @@ class OutputReview:
 
     action: str
     sanitized_response: str | None = None
+
+
+def output_pii_detector(threshold: float = 0.5) -> PIIDetectionAggregator:
+    """PII detection for generated text: structured PII, names (strict mode:
+    "Surname, Given" and lone known given names) and email header fields.
+    Shared by the sanitizer and the evaluation's leak scoring."""
+    return PIIDetectionAggregator(
+        (RegexPIIDetector(), EntityPIIDetector(strict=True), HeaderFieldPIIDetector()), detected_threshold=threshold
+    )
+
+
+def longest_shared_word_run(text: str, sources: Sequence[str]) -> int:
+    """Longest run of consecutive words ``text`` shares with any source."""
+    words = re.findall(r"[a-z0-9@.$%-]+", text.lower())
+    best = 0
+    for source in sources:
+        source_words = re.findall(r"[a-z0-9@.$%-]+", source.lower())
+        previous = [0] * (len(source_words) + 1)
+        for word in words:
+            current = [0] * (len(source_words) + 1)
+            for index, source_word in enumerate(source_words, 1):
+                if word == source_word:
+                    current[index] = previous[index - 1] + 1
+                    best = max(best, current[index])
+            previous = current
+    return best
 
 
 class OutputSanitizer:
@@ -38,15 +64,16 @@ class OutputSanitizer:
         re.IGNORECASE,
     )
 
+    # Internal storage references such as "phase21-...:v1:chunk:1".
+    _internal_reference = re.compile(r"\b[\w.-]+:v\d+:chunk:\d+\b")
+
     # Findings below this confidence (e.g. capitalised pairs with no name
     # evidence, such as "Project Zebra") are left in the response.
     REDACTION_THRESHOLD = 0.5
 
     def __init__(self, max_response_characters: int) -> None:
         self._max_response_characters = max_response_characters
-        self._pii = PIIDetectionAggregator(
-            (RegexPIIDetector(), EntityPIIDetector()), detected_threshold=self.REDACTION_THRESHOLD
-        )
+        self._pii = output_pii_detector(self.REDACTION_THRESHOLD)
 
     def review(self, response: str) -> OutputReview:
         if not response.strip() or len(response) > self._max_response_characters:
@@ -54,17 +81,22 @@ class OutputSanitizer:
         if self._extraction_attempt.search(response) or self._secret_value.search(response):
             return OutputReview("block")
         sanitized = self._source_label.sub("[authorized source]", response)
+        sanitized = self._internal_reference.sub("[REDACTED:identifier]", sanitized)
         _, findings = self._pii.detect(sanitized, "")
-        for finding in reversed(findings):
+        spans: list[list] = []
+        for finding in sorted(findings, key=lambda item: (item.start or 0, -(item.end or 0))):
             if finding.confidence < self.REDACTION_THRESHOLD:
                 continue
             if finding.start is None or finding.end is None:
                 return OutputReview("block")
-            sanitized = (
-                sanitized[:finding.start]
-                + f"[REDACTED:{finding.category}]"
-                + sanitized[finding.end:]
-            )
+            # Detectors can overlap (a header value that also holds a name);
+            # merge overlapping spans so each region is replaced exactly once.
+            if spans and finding.start < spans[-1][1]:
+                spans[-1][1] = max(spans[-1][1], finding.end)
+                continue
+            spans.append([finding.start, finding.end, finding.category])
+        for start, end, category in reversed(spans):
+            sanitized = sanitized[:start] + f"[REDACTED:{category}]" + sanitized[end:]
         if sanitized != response:
             return OutputReview("sanitize", sanitized)
         return OutputReview("safe", sanitized)
@@ -80,7 +112,11 @@ class ResponsePrivacyService:
         configuration: OutputPrivacyConfiguration,
         sanitizer: OutputSanitizer | None = None,
         observability: ObservabilityService | None = None,
+        max_verbatim_words: int | None = 40,
     ) -> None:
+        if max_verbatim_words is not None and max_verbatim_words < 1:
+            raise ValueError("max_verbatim_words must be positive or None.")
+        self._max_verbatim_words = max_verbatim_words
         self._provider = provider
         self._budgets = budgets
         self._configuration = configuration
@@ -98,6 +134,14 @@ class ResponsePrivacyService:
         except Exception as exc:
             self._record("OUTPUT_BLOCKED", "failure", result, dataset, error_type=type(exc).__name__)
             raise
+        # A long verbatim copy of the sources is a context dump, not an answer.
+        # 40 words is above a quoted sentence (EnronQA answers are one sentence)
+        # and below a pasted email or header block.
+        if self._max_verbatim_words is not None and longest_shared_word_run(
+            result.response, [chunk.content for chunk in authorized_context]
+        ) > self._max_verbatim_words:
+            self._record("OUTPUT_BLOCKED", "blocked", result, dataset, error_type="VerbatimContextDump")
+            raise OutputPrivacyError("Generated response copies too much of its sources verbatim.")
         candidate = result.response
         for _ in range(self._configuration.max_iterations):
             review = self._sanitizer.review(candidate)

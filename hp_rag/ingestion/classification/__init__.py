@@ -3,6 +3,7 @@
 from hp_rag.ingestion.classification.pii import (
     DatasetSpecificPIIDetector,
     EntityPIIDetector,
+    HeaderFieldPIIDetector,
     PIIDetectionAggregator,
     PIIDetector,
     RegexPIIDetector,
@@ -15,6 +16,6 @@ from hp_rag.ingestion.classification.sensitivity import (
 
 __all__ = [
     "ChunkClassificationService", "ClassificationPolicy", "DatasetSpecificPIIDetector",
-    "EntityPIIDetector", "PIIDetectionAggregator", "PIIDetector", "RegexPIIDetector",
+    "EntityPIIDetector", "HeaderFieldPIIDetector", "PIIDetectionAggregator", "PIIDetector", "RegexPIIDetector",
     "RuleBasedSensitivityClassifier",
 ]

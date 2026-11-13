@@ -48,6 +48,13 @@ scott shah shankman sharma singh skilling smith stewart sullivan taylor thomas t
 walker wang ward washington watson white williams wilson wood wright young zhang
 """.split())
 
+# Given names that are far more often places in this corpus (Austin, Virginia,
+# Jordan, ...). Output-side single-name redaction skips them.
+PLACE_LIKE_GIVEN_NAMES: frozenset[str] = frozenset({
+    "austin", "virginia", "jordan", "chelsea", "georgia", "regina", "victoria", "tyler", "troy",
+    "jan", "lincoln", "dean", "sterling", "houston", "dallas", "paris", "florence", "orlando",
+})
+
 HONORIFICS: frozenset[str] = frozenset({"mr", "mrs", "ms", "mx", "miss", "dr", "prof", "professor", "sir", "dame", "judge", "justice", "senator", "rep"})
 
 # A name directly after one of these is treated as addressed to a person.

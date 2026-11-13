@@ -36,7 +36,7 @@ from hp_rag.audit import AuditIntegrityService, AuditService, FileAuditRepositor
 from experiments.hp_rag.ablations import AblationMetric, AblationResult, AblationResultRepository, build_recorded_result
 from experiments.hp_rag import claim_checks
 from hp_rag.generation import GenerationService, OllamaLLMProvider, ResponsePrivacyService
-from hp_rag.generation.privacy import OutputSanitizer
+from hp_rag.generation.privacy import OutputSanitizer, output_pii_detector
 from hp_rag.he import TenSEALCKKSProvider
 from hp_rag.identity import HMACTokenCodec, IAMService, InMemoryUserRepository
 from hp_rag.ingestion import ChunkingConfiguration, DocumentIngestionService, TextChunker
@@ -252,7 +252,8 @@ def _sanitize_like_pprg(raw: str | None, sanitizer: OutputSanitizer) -> str:
 # (ExternalServiceError: Docker/MinIO down) are NOT denials and still fail the run.
 _DENIALS = (AuthorizationDeniedError, KeyManagementError, EncryptionError)
 
-_LEAK_DETECTOR = PIIDetectionAggregator((RegexPIIDetector(), EntityPIIDetector()), detected_threshold=0.5)
+# Same output-side detector as the sanitizer (strict names + header fields).
+_LEAK_DETECTOR = output_pii_detector(0.5)
 
 
 def _pii_values(texts: Sequence[str]) -> frozenset[str]:
