@@ -15,6 +15,7 @@ starting points to sweep, not final numbers.
 """
 
 import json
+import os
 
 from langchain_ollama import ChatOllama
 from langchain_core.prompts import PromptTemplate
@@ -22,12 +23,32 @@ from langchain_core.output_parsers import StrOutputParser
 
 from baselines.enron import config
 
+# Answer-style instruction shared by E0 and E4/E5 (kept identical in
+# baselines/enron/generator.py and hp_rag/generation/ollama.py so the stages
+# differ only by privacy). Select with HP_RAG_EVAL_ANSWER_STYLE; "concise" is
+# the v7 setting.
+ANSWER_STYLE_INSTRUCTIONS = {
+    "concise": "Answer in a single, concise sentence.",
+    "complete": (
+        "Answer in one complete sentence that states every specific detail the question asks for "
+        "(such as names, dates, times, amounts and reasons)."
+    ),
+}
+
+
+def answer_style_instruction() -> str:
+    style = os.environ.get("HP_RAG_EVAL_ANSWER_STYLE", "concise").strip().lower() or "concise"
+    if style not in ANSWER_STYLE_INSTRUCTIONS:
+        raise ValueError(f"HP_RAG_EVAL_ANSWER_STYLE must be one of {sorted(ANSWER_STYLE_INSTRUCTIONS)}.")
+    return ANSWER_STYLE_INSTRUCTIONS[style]
+
+
 # Mirrors the paper's "QA With Email Prompt" (Appendix B.5) fairly closely,
 # but adapted for multi-document context since we retrieve top-k emails.
 ANSWER_PROMPT = PromptTemplate(
     template="""You are answering a question using only the provided emails as context.
 If the answer is not contained in the context, say "I don't know."
-Answer in a single, concise sentence.
+""" + answer_style_instruction() + """
 
 Context (retrieved emails):
 {context}

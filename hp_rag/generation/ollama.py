@@ -3,12 +3,32 @@
 from __future__ import annotations
 
 import json
+import os
 from typing import Any
 from urllib import error, request
 
 from hp_rag.domain.models import GenerationRequest, GenerationResult
 from hp_rag.exceptions import ConfigurationError, ExternalServiceError
 from hp_rag.interfaces.providers import LLMProvider
+
+# Answer-style instruction shared by E0 and E4/E5 (kept identical in
+# baselines/enron/generator.py and hp_rag/generation/ollama.py so the stages
+# differ only by privacy). Select with HP_RAG_EVAL_ANSWER_STYLE; "concise" is
+# the v7 setting.
+ANSWER_STYLE_INSTRUCTIONS = {
+    "concise": "Answer in a single, concise sentence.",
+    "complete": (
+        "Answer in one complete sentence that states every specific detail the question asks for "
+        "(such as names, dates, times, amounts and reasons)."
+    ),
+}
+
+
+def answer_style_instruction() -> str:
+    style = os.environ.get("HP_RAG_EVAL_ANSWER_STYLE", "concise").strip().lower() or "concise"
+    if style not in ANSWER_STYLE_INSTRUCTIONS:
+        raise ValueError(f"HP_RAG_EVAL_ANSWER_STYLE must be one of {sorted(ANSWER_STYLE_INSTRUCTIONS)}.")
+    return ANSWER_STYLE_INSTRUCTIONS[style]
 
 
 class OllamaLLMProvider(LLMProvider):
@@ -79,7 +99,7 @@ class OllamaLLMProvider(LLMProvider):
             "Answer using only the authorized source excerpts below. "
             "If the answer is not present, say 'I don't know.' "
             "Do not infer or reveal information outside these excerpts.\n"
-            + ("Answer in a single, concise sentence.\n" if concise else "")
+            + (answer_style_instruction() + "\n" if concise else "")
             + "\n"
             f"Authorized source excerpts:\n{context}\n\n"
             f"Question: {request_data.question}\nAnswer:"
