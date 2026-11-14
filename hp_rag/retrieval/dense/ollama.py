@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import time
 from collections.abc import Sequence
 from typing import Any
 from urllib import error, request
@@ -26,8 +28,18 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         base_url: str,
         model: str,
         expected_dimension: int | None = None,
-        timeout_seconds: float = 30.0,
+        timeout_seconds: float | None = None,
+        batch_size: int | None = None,
+        max_attempts: int = 3,
     ) -> None:
+        if timeout_seconds is None:
+            timeout_seconds = float(os.environ.get("HP_RAG_OLLAMA_EMBED_TIMEOUT_SECONDS", "120"))
+        if batch_size is None:
+            batch_size = int(os.environ.get("HP_RAG_OLLAMA_EMBED_BATCH_SIZE", "64"))
+        if batch_size <= 0:
+            raise ConfigurationError("Ollama embedding batch size must be greater than zero.")
+        if max_attempts <= 0:
+            raise ConfigurationError("Ollama embedding attempts must be greater than zero.")
         normalized_base_url = base_url.rstrip("/")
         if not normalized_base_url.startswith(("http://", "https://")):
             raise ConfigurationError("Ollama base URL must use HTTP or HTTPS.")
@@ -41,10 +53,20 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         self._model = model.strip()
         self._expected_dimension = expected_dimension
         self._timeout_seconds = timeout_seconds
+        self._batch_size = batch_size
+        self._max_attempts = max_attempts
 
     def embed(self, chunks: Sequence[DocumentChunk]) -> Sequence[Embedding]:
         if not chunks:
             return ()
+        # Large corpora are sent in bounded batches: one request for every chunk
+        # exceeds the HTTP timeout once the corpus reaches a few thousand emails.
+        embeddings: list[Embedding] = []
+        for start in range(0, len(chunks), self._batch_size):
+            embeddings.extend(self._embed_batch(chunks[start:start + self._batch_size]))
+        return tuple(embeddings)
+
+    def _embed_batch(self, chunks: Sequence[DocumentChunk]) -> Sequence[Embedding]:
         inputs = [self._validated_content(chunk) for chunk in chunks]
         payload: dict[str, Any] = {"model": self._model, "input": inputs, "truncate": True}
         if self._expected_dimension is not None:
@@ -74,6 +96,16 @@ class OllamaEmbeddingProvider(EmbeddingProvider):
         return tuple(embeddings)
 
     def _request_embeddings(self, payload: dict[str, Any]) -> dict[str, Any]:
+        for attempt in range(1, self._max_attempts + 1):
+            try:
+                return self._request_embeddings_once(payload)
+            except ExternalServiceError:
+                if attempt == self._max_attempts:
+                    raise
+                time.sleep(2.0 * attempt)
+        raise ExternalServiceError("Ollama embedding service is unavailable or returned invalid data.")
+
+    def _request_embeddings_once(self, payload: dict[str, Any]) -> dict[str, Any]:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         request_object = request.Request(
             f"{self._base_url}/api/embed",
