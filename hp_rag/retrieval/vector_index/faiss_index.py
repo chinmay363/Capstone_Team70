@@ -57,6 +57,23 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
             self._rebuild()
 
     def insert(self, chunk: DocumentChunk, embedding: ProtectedEmbedding) -> IndexedVectorMetadata:
+        metadata = self._stage(chunk, embedding)
+        self._rebuild()
+        self._persist()
+        return metadata
+
+    def insert_many(self, items) -> tuple[IndexedVectorMetadata, ...]:
+        """Bulk-load (chunk, protected embedding) pairs with one FAISS rebuild.
+
+        insert() rebuilds the index per chunk, which is quadratic in corpus size.
+        Every item gets the same checks as insert().
+        """
+        metadata = tuple(self._stage(chunk, embedding) for chunk, embedding in items)
+        self._rebuild()
+        self._persist()
+        return metadata
+
+    def _stage(self, chunk: DocumentChunk, embedding: ProtectedEmbedding) -> IndexedVectorMetadata:
         if chunk.lifecycle_status is not LifecycleStatus.ACTIVE:
             raise ConfigurationError("Only active chunks may be indexed.")
         if not isinstance(embedding, ProtectedEmbedding):
@@ -72,8 +89,6 @@ class FaissProtectedVectorIndex(VectorIndexProvider):
             AccessAttributes.from_resource(chunk),
         )
         self._records[chunk.chunk_id] = (metadata, embedding.values)
-        self._rebuild()
-        self._persist()
         return metadata
 
     def delete(self, chunk_id: str) -> bool:

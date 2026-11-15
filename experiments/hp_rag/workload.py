@@ -634,6 +634,7 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
             privacy_budget = PrivacyBudgetManager((PrivacyBudget(f"embedding:{dataset}", "embedding", embedding_budget_total, delta_limit=0.0),), observability)  # audited in E5, as in production
             privacy = EmbeddingPrivacyService(OpenDPEmbeddingPrivacyProvider(1.0, 2.0), privacy_budget, AdaptiveEmbeddingPrivacyConfiguration({level: configuration for level in PrivacyLevel}), ProtectedEmbeddingAttestor(secrets.token_bytes(32)))
             protected_index = FaissProtectedVectorIndex(embedded.embeddings[0].metadata.dimension, privacy._attestor)  # trusted attestor belongs to the same privacy boundary
+            protected_items = []
             for chunk, embedding in zip(embedded.chunks, embedded.embeddings, strict=True):
                 if telemetry is not None:
                     telemetry.current_stage = "dp_processing"
@@ -644,11 +645,15 @@ def run_real_variant(variant_id: str, workload: Sequence[WorkloadItem], *, ollam
                 dp_s += elapsed
                 if telemetry is not None:
                     telemetry.record_timing("dp_processing", elapsed)
-                    telemetry.current_stage = "faiss_index_insert"
-                index_started = time.perf_counter()
-                protected_index.insert(chunk, protected_embedding)
-                if telemetry is not None:
-                    telemetry.record_timing("faiss_index_insert", time.perf_counter() - index_started)
+                protected_items.append((chunk, protected_embedding))
+            # One FAISS build for the whole corpus: per-chunk insert() rebuilds the
+            # index every time, which is quadratic at a few thousand emails.
+            if telemetry is not None:
+                telemetry.current_stage = "faiss_index_insert"
+            index_started = time.perf_counter()
+            protected_index.insert_many(protected_items)
+            if telemetry is not None:
+                telemetry.record_timing("faiss_index_insert", time.perf_counter() - index_started)
             if telemetry is not None:
                 telemetry.record_quantity("faiss_index_bytes", len(faiss.serialize_index(protected_index._index)))
         else:
