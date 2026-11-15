@@ -5,11 +5,15 @@ from __future__ import annotations
 import base64
 import hashlib
 import subprocess
+import time
 from pathlib import Path, PurePosixPath
 from typing import Sequence
 
 from hp_rag.core.exceptions import ConfigurationError, EncryptionError, ExternalServiceError
 from hp_rag.core.protocols import AttributeBasedEncryptionProvider
+
+_DOCKER_ATTEMPTS = 3
+_DOCKER_RUN_ERROR = 125  # `docker run` itself failed (daemon, image, mount), not the command inside
 
 
 class OpenABEDockerProvider(AttributeBasedEncryptionProvider):
@@ -164,19 +168,33 @@ class OpenABEDockerProvider(AttributeBasedEncryptionProvider):
     def _run(self, script: str, *arguments: str) -> str:
         self._authority_directory.mkdir(parents=True, exist_ok=True)
         encoded_arguments = [base64.b64encode(argument.encode("utf-8")).decode("ascii") for argument in arguments]
-        try:
-            completed = subprocess.run(
-                self._command(encoded_arguments),
-                input=script.encode("utf-8"),
-                check=False,
-                capture_output=True,
-                text=False,
-                timeout=60,
-            )
-        except OSError as exc:
-            raise ExternalServiceError("OpenABE Docker command dispatch is unavailable in the current runtime.") from exc
-        except subprocess.TimeoutExpired as exc:
-            raise ExternalServiceError("OpenABE provider operation timed out.") from exc
+        # Transient Docker failures (daemon hiccup, exit 125, timeout) are retried;
+        # an OpenABE failure inside the container (e.g. a denied decryption) is
+        # deterministic and is never retried.
+        for attempt in range(1, _DOCKER_ATTEMPTS + 1):
+            try:
+                completed = subprocess.run(
+                    self._command(encoded_arguments),
+                    input=script.encode("utf-8"),
+                    check=False,
+                    capture_output=True,
+                    text=False,
+                    timeout=60,
+                )
+            except OSError as exc:
+                if attempt < _DOCKER_ATTEMPTS:
+                    time.sleep(2.0 * attempt)
+                    continue
+                raise ExternalServiceError("OpenABE Docker command dispatch is unavailable in the current runtime.") from exc
+            except subprocess.TimeoutExpired as exc:
+                if attempt < _DOCKER_ATTEMPTS:
+                    time.sleep(2.0 * attempt)
+                    continue
+                raise ExternalServiceError("OpenABE provider operation timed out.") from exc
+            if completed.returncode == _DOCKER_RUN_ERROR and attempt < _DOCKER_ATTEMPTS:
+                time.sleep(2.0 * attempt)
+                continue
+            break
         if completed.returncode != 0:
             raise EncryptionError("OpenABE CP-ABE operation failed.")
         return completed.stdout.decode("utf-8").strip()
