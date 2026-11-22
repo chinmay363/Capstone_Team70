@@ -55,6 +55,10 @@ class IAMService:
         self._record("LOGIN_SUCCESS", "success", actor_id=user.user_id)
         return user
 
+    def record_login_failure(self, user_id: str, error_type: str) -> None:
+        """Audit a rejected interactive login (for example, a wrong password)."""
+        self._record("LOGIN_FAILURE", "failure", actor_id=user_id, error_type=error_type)
+
     def attributes_for(self, credential: str) -> Mapping[str, str | tuple[str, ...]]:
         return self.authenticate(credential).attribute_map()
 

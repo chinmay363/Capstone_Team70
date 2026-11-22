@@ -27,6 +27,12 @@ class RegexPIIDetector(PIIDetector):
         ("identifier", re.compile(r"\b\d{3}-\d{2}-\d{4}\b"), 0.98),
         ("financial", re.compile(r"\b(?:\d[ -]*?){13,19}\b"), 0.92),
     )
+    # Bank account, routing and similar numbers are too short for the Luhn card
+    # rule, so they are only flagged when a banking keyword precedes them.
+    _account_number = re.compile(
+        r"\b(?:account|acct|a/c|routing|aba|iban|swift|sort code)\b[^\d\n]{0,30}?(?P<value>\d[\d -]{4,20}\d)\b",
+        re.IGNORECASE,
+    )
 
     def detect(self, text: str, dataset: str | None = None) -> tuple[PIIFinding, ...]:
         findings: list[PIIFinding] = []
@@ -45,6 +51,16 @@ class RegexPIIDetector(PIIDetector):
                         end=match.end(),
                     )
                 )
+        for match in self._account_number.finditer(text):
+            findings.append(
+                PIIFinding(
+                    category="financial",
+                    confidence=0.90,
+                    detector=self.__class__.__name__,
+                    start=match.start("value"),
+                    end=match.end("value"),
+                )
+            )
         return tuple(findings)
 
     @staticmethod

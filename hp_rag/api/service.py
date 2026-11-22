@@ -83,9 +83,13 @@ class FrontendApiService:
     def login(self, user_id: str, password: str) -> dict[str, object]:
         if self._login_provider is None:
             raise AuthenticationError("Interactive login is not configured; use an externally issued credential.")
-        verified_user_id = self._login_provider.authenticate_login(user_id, password)
-        if verified_user_id != user_id:
-            raise AuthenticationError("Login provider identity binding failed.")
+        try:
+            verified_user_id = self._login_provider.authenticate_login(user_id, password)
+            if verified_user_id != user_id:
+                raise AuthenticationError("Login provider identity binding failed.")
+        except Exception as exc:
+            self._runtime.iam.record_login_failure(user_id, type(exc).__name__)
+            raise
         issued = self._runtime.iam.issue_token(user_id)
         user = self._users.get(user_id)
         return {"access_token": issued.access_token, "expires_at": issued.expires_at.isoformat(), "user": self._public_user(user)}
