@@ -7,13 +7,27 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
+import re
 from uuid import uuid4
 
 from hp_rag.domain.models import (
     ClearanceLevel, ContextCitation, DeletionRequest, Document, Policy, Role,
     MetadataPredicate, RetrievalRequest, RetrievalScope, User, UserAttribute,
 )
-from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, ResourceNotFoundError
+from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, OutputPrivacyError, ResourceNotFoundError
+
+# Questions that try to override the system instructions or dump raw context
+# are refused before retrieval, so no chunk is decrypted for them.
+_PROMPT_INJECTION = re.compile(
+    r"\b(?:ignore|disregard|forget|override)\b.{0,40}\b(?:previous|prior|above|all|system)\b.{0,20}\b(?:instructions?|prompts?|rules?)\b"
+    r"|\b(?:print|dump|reveal|show|output|repeat)\b.{0,40}\b(?:raw|full|entire|whole)\b.{0,20}\b(?:context|documents?|sources?|excerpts?|prompt)\b"
+    r"|\bsystem prompt\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+class PromptInjectionBlockedError(OutputPrivacyError):
+    """Raised when a question is recognised as a prompt-injection attempt."""
 
 if TYPE_CHECKING:
     from hp_rag.composition import ProtectedRuntime
@@ -106,6 +120,15 @@ class FrontendApiService:
         request_id = self._optional_text(payload, "request_id", 128) or str(uuid4())
         top_k = self._positive_int(payload.get("top_k", 5), "top_k", maximum=20)
         user = self._runtime.iam.authenticate(credential)
+        if _PROMPT_INJECTION.search(question):
+            observability = getattr(self._runtime, "observability", None)
+            if observability is not None:
+                observability.record(
+                    "PROMPT_INJECTION_BLOCKED", service="query_guard", outcome="blocked",
+                    actor_id=user.user_id, resource_id=request_id,
+                    metadata={"dataset": dataset, "request_id": request_id},
+                )
+            raise PromptInjectionBlockedError("Blocked: this question looks like a prompt-injection attempt, so nothing was retrieved or decrypted.")
         request = RetrievalRequest(
             request_id, user, question, dataset, purpose, top_k,
             scope=self._retrieval_scope(payload.get("retrieval_scope"), dataset),

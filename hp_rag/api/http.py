@@ -6,9 +6,9 @@ import json
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Mapping
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from hp_rag.api.service import FrontendApiService
+from hp_rag.api.service import FrontendApiService, PromptInjectionBlockedError
 from hp_rag.exceptions import AuthenticationError, AuthorizationDeniedError, ConfigurationError, HPRAGError, PrivacyBudgetExhaustedError, ResourceNotFoundError
 import traceback
 
@@ -44,6 +44,8 @@ class FrontendHttpApplication:
             return ApiResponse(404, {"error": "The requested resource was not found."})
         except ConfigurationError as exc:
             return ApiResponse(400, {"error": str(exc)})
+        except PromptInjectionBlockedError as exc:
+            return ApiResponse(422, {"error": str(exc)})
         except PrivacyBudgetExhaustedError:
             # Not an outage: the dataset's DP budget is spent until it is reset.
             return ApiResponse(429, {"error": "The privacy budget for this dataset is used up."})
@@ -71,12 +73,12 @@ class FrontendHttpApplication:
         if request.method == "POST" and path == "/admin/documents":
             return ApiResponse(201, self._service.ingest_document(credential, payload))
         if request.method == "PATCH" and path.startswith("/admin/documents/"):
-            payload["document_id"] = path.rsplit("/", 1)[1]
+            payload["document_id"] = unquote(path.split("/", 3)[3])
             return ApiResponse(200, self._service.ingest_document(credential, payload, update=True))
         if request.method == "DELETE" and path.startswith("/admin/documents/"):
-            return ApiResponse(200, self._service.delete_document(credential, self._text(payload, "dataset"), path.rsplit("/", 1)[1], self._text(payload, "reason"), self._query_optional(request, payload, "request_id")))
+            return ApiResponse(200, self._service.delete_document(credential, self._text(payload, "dataset"), unquote(path.split("/", 3)[3]), self._text(payload, "reason"), self._query_optional(request, payload, "request_id")))
         if request.method == "GET" and path.startswith("/admin/deletions/"):
-            return ApiResponse(200, self._service.deletion_status(credential, self._query_text(request, payload, "dataset"), path.rsplit("/", 1)[1]))
+            return ApiResponse(200, self._service.deletion_status(credential, self._query_text(request, payload, "dataset"), unquote(path.split("/", 3)[3])))
         if request.method == "GET" and path == "/admin/monitoring":
             return ApiResponse(200, self._service.monitoring(credential, self._query_text(request, payload, "dataset"), self._query_optional(request, payload, "request_id")))
         if request.method == "GET" and path == "/admin/audit":
